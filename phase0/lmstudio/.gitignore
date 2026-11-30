@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+results/*.json
+samples/frames/
+samples/sample.mp4
+# keep the tiny generated PNGs out of git too; scripts recreate them
+samples/*.png
