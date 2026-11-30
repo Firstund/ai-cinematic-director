@@ -26,7 +26,7 @@
 
 - 엔티티 5,214개를 추적했습니다(같은 ID 재사용 포함).
 - 타입별로는 zombie 989, skeleton 910, item 655, bat 581, spider 403, glow_squid 303, squid 207, falling_block 144, experience_orb 76, enderman 67, sheep 31, villager 22, wolf 17, witch 14, zombie_villager 13, item_frame 13, cat 11, chicken 11, cow 10, pig 10 등이 나왔고, 플레이어는 1입니다.
-- **모드 엔티티 타입 ID 18종**(#196~#374, 693개)은 이름을 알 수 없습니다. 싱글플레이라 레지스트리 동기화 패킷이 녹화되지 않았습니다.
+- **모드 엔티티 타입 ID 18종**(#196~#374, 696개)은 이름을 알 수 없습니다. 싱글플레이라 레지스트리 동기화 패킷이 녹화되지 않았습니다.
 - 사건 종류별 개수입니다.
   - entity_status 6,263
   - animation 2,569
