@@ -1,3 +1,11 @@
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+
 .work/
 *.mcpr
 *.mcpr.cache/
@@ -5,4 +13,3 @@
 phase0/results/*/tracks.json
 phase0/results/*/events.json
 phase0/results/*/entities.json
-__pycache__/
