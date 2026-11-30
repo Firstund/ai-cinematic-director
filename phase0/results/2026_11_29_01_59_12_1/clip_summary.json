@@ -1,0 +1,110 @@
+{
+ "durationMs": 9809,
+ "radiusBlocks": 32.0,
+ "entitiesWithin_radius_of_player_during_clip_byType": {
+  "villager": 4,
+  "item": 4,
+  "iron_golem": 1,
+  "cat": 1,
+  "pig": 1
+ },
+ "nearEntities": {
+  "65": {
+   "type": "villager",
+   "minDist": 9.7,
+   "movingInClip": 70
+  },
+  "576": {
+   "type": "villager",
+   "minDist": 10.6,
+   "movingInClip": 51
+  },
+  "16346": {
+   "type": "item",
+   "minDist": 11.1,
+   "movingInClip": 3
+  },
+  "86": {
+   "type": "iron_golem",
+   "minDist": 18.7,
+   "movingInClip": 56
+  },
+  "17015": {
+   "type": "item",
+   "minDist": 19.1,
+   "movingInClip": 3
+  },
+  "17014": {
+   "type": "item",
+   "minDist": 19.3,
+   "movingInClip": 3
+  },
+  "152": {
+   "type": "cat",
+   "minDist": 23.0,
+   "movingInClip": 10
+  },
+  "85": {
+   "type": "villager",
+   "minDist": 25.8,
+   "movingInClip": 59
+  },
+  "58": {
+   "type": "villager",
+   "minDist": 27.3,
+   "movingInClip": 53
+  },
+  "17127": {
+   "type": "item",
+   "minDist": 29.7,
+   "movingInClip": 179
+  },
+  "635": {
+   "type": "pig",
+   "minDist": 30.6,
+   "movingInClip": 20
+  }
+ },
+ "spawnsInClip": {
+  "cow": 1,
+  "chicken": 5,
+  "bat": 3,
+  "spider": 1,
+  "skeleton": 6,
+  "item": 6,
+  "zombie": 4,
+  "UNKNOWN(modded?) #202": 1,
+  "glow_squid": 4,
+  "UNKNOWN(modded?) #201": 2
+ },
+ "despawnsInClip": 36,
+ "eventsInClip": {
+  "entity_status": 33,
+  "collect_item": 4
+ },
+ "eventsAtT0": {
+  "entity_status": 6230,
+  "damage_event": 338,
+  "animation": 2569,
+  "collect_item": 582,
+  "CombatEnter": 2,
+  "hurt_animation": 8,
+  "player_death": 1,
+  "CombatEnd": 2
+ },
+ "soundsInClip": 20,
+ "blockChangesInClip": 22,
+ "healthInClip": [
+  [
+   1260,
+   15.749999,
+   18
+  ],
+  [
+   1309,
+   15.749999,
+   17
+  ]
+ ],
+ "explosions": 0
+}

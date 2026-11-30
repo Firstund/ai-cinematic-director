@@ -1,0 +1,8 @@
+.work/
+*.mcpr
+*.mcpr.cache/
+*.mcpr.tmp/
+phase0/results/*/tracks.json
+phase0/results/*/events.json
+phase0/results/*/entities.json
+__pycache__/

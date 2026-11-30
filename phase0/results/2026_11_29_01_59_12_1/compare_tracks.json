@@ -1,0 +1,35 @@
+{
+ "python_seconds": 2.21,
+ "player": {
+  "name": "sune5",
+  "uuid": "68f1d16f-498b-493a-9611-fb4e04d223b2",
+  "entity_ids": [
+   157
+  ],
+  "position_events": 102,
+  "head_yaw_events": 10145,
+  "first_ms": 0,
+  "last_ms": 9726,
+  "spawns_ms": [
+   0,
+   0
+  ],
+  "removals_ms": [],
+  "dimensions": [
+   [
+    0,
+    "minecraft:overworld"
+   ],
+   [
+    0,
+    "minecraft:overworld"
+   ]
+  ]
+ },
+ "python_position_events": 102,
+ "replaystudio_position_events": 103,
+ "python_head_yaw_events": 10145,
+ "replaystudio_head_yaw_events": 10145,
+ "max_position_diff_blocks_0_to_duration_step50ms": 0.000673,
+ "max_head_yaw_diff_deg": 0.0005
+}
