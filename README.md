@@ -67,17 +67,23 @@ npm --version
 
 ### Java
 
-따로 설치하지 않아도 됩니다. 플레이어 추출을 처음 누를 때, 이 PC에 Java 17 이상이 없으면 프로그램이 [Temurin 17 JRE](https://adoptium.net/)를 받아 `tools/jdk`에 넣습니다. 인터넷이 필요합니다. 한 번 받으면 다음부터는 받지 않습니다.
+따로 설치하지 않아도 됩니다. 플레이어 추출을 처음 누를 때, 이 PC에 Java 17 이상이 없으면 프로그램이 Temurin 17 JDK를 받아 `tools/jdk`에 넣습니다. 인터넷이 필요하고, 처음 한 번은 약 180MB입니다.
 
-이미 Java 17 이상이 설치되어 있고 `java -version`이 되면 그것을 씁니다. 다른 경로의 Java를 쓰려면 환경 변수 `CINEMATIC_JAVA`에 `java.exe`의 전체 경로를 넣습니다.
+이미 Java 17 이상이 있으면 받지 않습니다. 프로그램은 다음 순서로 찾습니다.
 
-받기에 실패하면 추출 화면에 이유가 나옵니다. 그때는 아래 순서대로 합니다.
+1. 환경 변수 `JAVA_HOME` 의 `bin\java.exe`
+2. 명령 `java -version` 이 되는 PATH
+3. `C:\Program Files\Eclipse Adoptium` 처럼 흔히 설치되는 폴더
 
-1. https://adoptium.net/ 에서 Temurin 17 JRE, Windows x64를 받습니다.
-2. 설치 화면에서 PATH에 추가하는 항목이 있으면 체크합니다.
-3. 설치가 끝나면 열려 있던 명령 창은 닫습니다.
-4. 새 명령 창에서 `java -version`을 실행합니다. `17` 이상의 숫자가 보이면 됩니다.
-5. `start.bat`으로 프로그램을 다시 켜고, 프로젝트에서 추출을 다시 누릅니다.
+직접 설치한 뒤에는 **검은 창을 닫고 `start.bat` 을 다시 실행**해야 그 Java를 찾습니다. 예전 창은 설치 전의 PATH만 알고 있습니다.
+
+자동 받기가 실패하면 추출 화면에 주소가 나옵니다. 그때는 아래 순서대로 합니다.
+
+1. [Temurin 17 Windows x64 JDK](https://adoptium.net/temurin/releases/?version=17&os=windows&arch=x64&package=jdk) 를 받습니다.
+2. 설치 화면에서 PATH에 추가하는 항목, 또는 JAVA_HOME을 설정하는 항목이 있으면 체크합니다.
+3. 설치가 끝나면 검은 창을 닫습니다.
+4. `start.bat` 을 다시 실행합니다.
+5. 프로젝트에서 추출을 다시 누릅니다.
 
 ### LM Studio
 

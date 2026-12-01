@@ -19,7 +19,7 @@ The extractor classpath in `extractor/dist/libs` also contains, unmodified:
 
 `extractor/data/entities.json` and `sounds.json` are from PrismarineJS minecraft-data commit `00cce56d0312a2d2d667a1a276e0a445fadc382c` (MIT). https://github.com/PrismarineJS/minecraft-data
 
-A Temurin 17 JRE is downloaded on first extract when Java 17+ is not already installed. It is not committed. Temurin is GPL-2.0 with the Classpath Exception. https://adoptium.net/
+A Temurin 17 JDK is downloaded on first extract when Java 17+ is not already installed. It is not committed. Temurin is GPL-2.0 with the Classpath Exception. https://adoptium.net/
 
 ## Python
 
