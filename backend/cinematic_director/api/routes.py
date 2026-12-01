@@ -20,6 +20,13 @@ from cinematic_director.jobs.registry import JOBS, get_job as lookup_job, list_c
 from cinematic_director.jobs.runner import TERMINAL
 from cinematic_director.lmstudio import api_key_mode, check_connection, normalize_base_url
 from cinematic_director.replay_files import normalize_entered_path
+from cinematic_director.timeline import (
+    add_section,
+    delete_section,
+    split_section,
+    timeline_document,
+    update_section,
+)
 
 
 class ProjectBody(BaseModel):
@@ -40,19 +47,41 @@ class JobBody(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class SectionBody(BaseModel):
+    replay_id: str
+    start_ms: int
+    end_ms: int
+    label: str | None = None
+    lead_player_uuid: str | None = None
+
+
+class SectionPatch(BaseModel):
+    start_ms: int | None = None
+    end_ms: int | None = None
+    label: str | None = None
+    lead_player_uuid: str | None = None
+    clear_lead: bool = False
+
+
+class SplitBody(BaseModel):
+    at_ms: int | None = None
+
+
 def register_routes(app: FastAPI) -> None:
     @app.get("/api/health")
     def health():
-        return {"ok": True, "version": __version__, "phase": 1}
+        return {"ok": True, "version": __version__, "phase": 2}
 
     @app.get("/api/capabilities")
     def capabilities():
         return {
-            "phase": 1,
+            "phase": 2,
             "version": __version__,
             "jobs": list_capabilities(),
             "rules": [
                 "원본 .mcpr 은 읽기만 하고, 프로젝트 폴더의 복사본만 사용합니다.",
+                "추출 JSON은 이 프로그램의 형식입니다. ReplayMod 형식이 아닙니다.",
+                "t=0 패킷은 초기 상태이며 재생 중 사건으로 세지 않습니다.",
                 "LM Studio에 MP4를 직접 보내지 않습니다. Phase 0에서 그 경로는 거절되었습니다.",
                 "긴 작업은 이 컴퓨터의 백그라운드 작업으로 돌고, 진행은 SSE로 전달합니다.",
             ],
@@ -152,6 +181,60 @@ def register_routes(app: FastAPI) -> None:
             "replay_import",
             {"source_path": body.source_path, "replay_id": new_id()},
         )
+
+    @app.get("/api/projects/{project_id}/players")
+    def list_players(project_id: str, request: Request, replay_id: str | None = None):
+        _require_project(request, project_id)
+        replay = _require_replay(request, project_id, replay_id)
+        document = timeline_document(request.app.state.db, project_id, replay["id"])
+        return {
+            "replayId": replay["id"],
+            "players": document["players"],
+            "recorder": document["recorder"],
+            "timeModel": document["timeModel"],
+            "spanGapNote": document["spanGapNote"],
+            "meta": document["meta"],
+        }
+
+    @app.get("/api/projects/{project_id}/timeline")
+    def get_timeline(project_id: str, request: Request, replay_id: str | None = None):
+        _require_project(request, project_id)
+        replay = _require_replay(request, project_id, replay_id)
+        return timeline_document(request.app.state.db, project_id, replay["id"])
+
+    @app.post("/api/projects/{project_id}/timeline/sections", status_code=201)
+    def create_section(project_id: str, body: SectionBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return add_section(
+            request.app.state.db,
+            project_id,
+            body.replay_id,
+            body.start_ms,
+            body.end_ms,
+            body.label,
+            body.lead_player_uuid,
+        )
+
+    @app.patch("/api/timeline/sections/{section_id}")
+    def patch_section(section_id: str, body: SectionPatch, request: Request):
+        return update_section(
+            request.app.state.db,
+            section_id,
+            start_ms=body.start_ms,
+            end_ms=body.end_ms,
+            label=body.label,
+            lead_uuid=body.lead_player_uuid,
+            clear_lead=body.clear_lead,
+        )
+
+    @app.delete("/api/timeline/sections/{section_id}")
+    def remove_section(section_id: str, request: Request):
+        return delete_section(request.app.state.db, section_id)
+
+    @app.post("/api/timeline/sections/{section_id}/split")
+    def split_timeline_section(section_id: str, body: SplitBody, request: Request):
+        return split_section(request.app.state.db, section_id, body.at_ms)
 
     @app.get("/api/projects/{project_id}/jobs")
     def list_jobs(project_id: str, request: Request):
@@ -276,6 +359,20 @@ def _present_job(request: Request, job_id: str, *, with_logs: bool) -> dict[str,
     else:
         body["logs"] = []
     return body
+
+
+def _require_replay(request: Request, project_id: str, replay_id: str | None) -> dict[str, Any]:
+    replays = request.app.state.db.replay_list(project_id)
+    if replay_id:
+        found = next((item for item in replays if item["id"] == replay_id), None)
+        if found is None:
+            raise UserFacingError("리플레이를 찾지 못했습니다.", status_code=404, code="not_found")
+        return found
+    if len(replays) == 1:
+        return replays[0]
+    if not replays:
+        raise UserFacingError("가져온 리플레이가 없습니다.", status_code=404, code="not_found")
+    raise UserFacingError("리플레이가 여러 개입니다. replay_id 가 필요합니다.")
 
 
 def _require_project(request: Request, project_id: str) -> dict[str, Any]:

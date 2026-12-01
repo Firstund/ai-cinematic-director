@@ -86,6 +86,33 @@ CREATE TABLE IF NOT EXISTS job_logs (
 CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_logs_job ON job_logs(job_id, id);
 CREATE INDEX IF NOT EXISTS idx_replays_project ON replays(project_id, imported_at);
+
+CREATE TABLE IF NOT EXISTS extractions (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    replay_id TEXT NOT NULL,
+    job_id TEXT,
+    sha256 TEXT NOT NULL,
+    extractor_version TEXT NOT NULL,
+    output_dir TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS timeline_sections (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    replay_id TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    lead_player_uuid TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_extractions_replay ON extractions(project_id, replay_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_sections_replay ON timeline_sections(project_id, replay_id, start_ms);
 """
 
 
@@ -109,6 +136,9 @@ class Database:
             conn = self._connect()
             try:
                 conn.executescript(SCHEMA)
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+                if "progress_detail" not in columns:
+                    conn.execute("ALTER TABLE jobs ADD COLUMN progress_detail TEXT")
             finally:
                 conn.close()
 
@@ -285,14 +315,31 @@ class Database:
             == 1
         )
 
-    def job_set_progress(self, job_id: str, current_step: str, progress_current: int, progress_total: int) -> None:
+    def job_set_progress(
+        self,
+        job_id: str,
+        current_step: str,
+        progress_current: int,
+        progress_total: int,
+        detail: str | None = None,
+    ) -> None:
+        if detail is None:
+            self._write(
+                """
+                UPDATE jobs
+                SET current_step = ?, progress_current = ?, progress_total = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (current_step, progress_current, progress_total, utcnow(), job_id),
+            )
+            return
         self._write(
             """
             UPDATE jobs
-            SET current_step = ?, progress_current = ?, progress_total = ?, updated_at = ?
+            SET current_step = ?, progress_current = ?, progress_total = ?, progress_detail = ?, updated_at = ?
             WHERE id = ?
             """,
-            (current_step, progress_current, progress_total, utcnow(), job_id),
+            (current_step, progress_current, progress_total, detail, utcnow(), job_id),
         )
 
     def job_finish(self, job_id: str, status: str, *, error: str | None, result: dict[str, Any] | None) -> None:
@@ -418,6 +465,115 @@ class Database:
             )
         return out
 
+    def extraction_insert(
+        self,
+        extraction_id: str,
+        project_id: str,
+        replay_id: str,
+        job_id: str | None,
+        sha256: str,
+        extractor_version: str,
+        output_dir: str,
+        summary: dict[str, Any],
+    ) -> None:
+        self._write(
+            """
+            INSERT INTO extractions(
+                id, project_id, replay_id, job_id, sha256, extractor_version, output_dir, summary_json, created_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                extraction_id,
+                project_id,
+                replay_id,
+                job_id,
+                sha256,
+                extractor_version,
+                output_dir,
+                json.dumps(summary, ensure_ascii=False),
+                utcnow(),
+            ),
+        )
+
+    def extraction_latest(self, project_id: str, replay_id: str) -> dict[str, Any] | None:
+        rows = self._read(
+            """
+            SELECT * FROM extractions
+            WHERE project_id = ? AND replay_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (project_id, replay_id),
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        return {
+            "id": row["id"],
+            "project_id": row["project_id"],
+            "replay_id": row["replay_id"],
+            "job_id": row["job_id"],
+            "sha256": row["sha256"],
+            "extractor_version": row["extractor_version"],
+            "output_dir": row["output_dir"],
+            "summary": json.loads(row["summary_json"]),
+            "created_at": row["created_at"],
+        }
+
+    def section_insert(
+        self,
+        section_id: str,
+        project_id: str,
+        replay_id: str,
+        start_ms: int,
+        end_ms: int,
+        label: str,
+        lead_player_uuid: str | None,
+    ) -> None:
+        now = utcnow()
+        self._write(
+            """
+            INSERT INTO timeline_sections(
+                id, project_id, replay_id, start_ms, end_ms, label, lead_player_uuid, created_at, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (section_id, project_id, replay_id, start_ms, end_ms, label, lead_player_uuid, now, now),
+        )
+
+    def section_list(self, project_id: str, replay_id: str) -> list[dict[str, Any]]:
+        rows = self._read(
+            """
+            SELECT * FROM timeline_sections
+            WHERE project_id = ? AND replay_id = ?
+            ORDER BY start_ms, created_at
+            """,
+            (project_id, replay_id),
+        )
+        return [_section(row) for row in rows]
+
+    def section_get(self, section_id: str) -> dict[str, Any] | None:
+        rows = self._read("SELECT * FROM timeline_sections WHERE id = ?", (section_id,))
+        return _section(rows[0]) if rows else None
+
+    def section_update(
+        self,
+        section_id: str,
+        start_ms: int,
+        end_ms: int,
+        label: str,
+        lead_player_uuid: str | None,
+    ) -> None:
+        self._write(
+            """
+            UPDATE timeline_sections
+            SET start_ms = ?, end_ms = ?, label = ?, lead_player_uuid = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (start_ms, end_ms, label, lead_player_uuid, utcnow(), section_id),
+        )
+
+    def section_delete(self, section_id: str) -> bool:
+        return self._write("DELETE FROM timeline_sections WHERE id = ?", (section_id,)) == 1
+
     def log_add(self, job_id: str, level: str, message: str) -> dict[str, Any]:
         now = utcnow()
         with self._lock:
@@ -469,6 +625,21 @@ def _job(row: sqlite3.Row) -> dict[str, Any]:
         "updated_at": row["updated_at"],
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
+        "progress_detail": row["progress_detail"] if "progress_detail" in row.keys() else None,
+    }
+
+
+def _section(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "project_id": row["project_id"],
+        "replay_id": row["replay_id"],
+        "start_ms": row["start_ms"],
+        "end_ms": row["end_ms"],
+        "label": row["label"],
+        "lead_player_uuid": row["lead_player_uuid"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
     }
 
 

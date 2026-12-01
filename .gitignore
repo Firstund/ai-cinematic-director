@@ -11,9 +11,11 @@ venv/
 
 node_modules/
 frontend/dist/
-data/
+/data/
 
 .work/
+tools/
+extractor/build/
 *.mcpr
 *.mcpr.cache/
 *.mcpr.tmp/

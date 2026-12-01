@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install what Phase 1 needs, build the web UI, and start the local server.
+"""Install what the app needs, build the web UI, and start the local server.
 
 The Windows launcher is start.bat. This file is what that launcher runs.
 """

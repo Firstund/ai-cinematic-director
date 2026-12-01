@@ -1,8 +1,25 @@
 # Third-party notices
 
-Phase 1 does not copy third-party source into this repository. `pip` and `npm` install the packages below. Versions are the ones used while developing this phase.
+Python and JavaScript packages are installed by `pip` and `npm`. Versions are the ones used while developing this phase.
 
-ReplayStudio is not included. Phase 0 recorded its license as LGPL-3.0 or later. A later phase may call it as a separate program. Modifications to ReplayStudio itself would need to be released under that license.
+ReplayStudio is included as an unmodified jar built from commit `a2e312635cd305d0dd57218b810c6088b59c18b0`. License: LGPL-3.0 or later (`extractor/third_party/ReplayStudio-LGPL-3.0.txt`). Source: https://github.com/ReplayMod/ReplayStudio/tree/a2e312635cd305d0dd57218b810c6088b59c18b0 . This program does not modify ReplayStudio. A modified ReplayStudio would need to be released under that license.
+
+The extractor classpath in `extractor/dist/libs` also contains, unmodified:
+
+| Jar | License |
+| --- | --- |
+| viaVersion.jar (ReplayStudio prebundled) | shipped as ReplayStudio bundles it |
+| guava-17.0.jar | Apache-2.0 |
+| gson-2.3.1.jar | Apache-2.0 |
+| fastutil-8.3.1.jar | Apache-2.0 |
+| commons-lang3-3.3.2.jar | Apache-2.0 |
+| commons-collections4-4.0.jar | Apache-2.0 |
+| commons-cli-1.2.jar | Apache-2.0 |
+| opennbt-0a02214.jar | MIT |
+
+`extractor/data/entities.json` and `sounds.json` are from PrismarineJS minecraft-data commit `00cce56d0312a2d2d667a1a276e0a445fadc382c` (MIT). https://github.com/PrismarineJS/minecraft-data
+
+A Temurin 17 JRE is downloaded on first extract when Java 17+ is not already installed. It is not committed. Temurin is GPL-2.0 with the Classpath Exception. https://adoptium.net/
 
 ## Python
 

@@ -90,6 +90,7 @@ export type Job = {
   updated_at: string;
   started_at: string | null;
   finished_at: string | null;
+  progress_detail: string | null;
   checkpoints: Checkpoint[];
   logs: JobLog[];
 };
@@ -113,6 +114,105 @@ export type Replay = {
   summary: Record<string, unknown>;
   warnings: string[];
   uninterpreted_keys: string[];
+};
+
+export type PositionSpan = {
+  startMs: number;
+  endMs: number;
+  sampleCount: number;
+  grouping: string;
+  gapMs: number;
+};
+
+export type Player = {
+  role: "recorder" | "other" | string;
+  name: string | null;
+  uuid: string;
+  entityId: number | null;
+  entityIdSource: string | null;
+  entityIdNote?: string | null;
+  nameRecorded: boolean;
+  positionSpans: PositionSpan[];
+  positionSampleCount: number;
+  headSampleCount: number;
+  initialState: {
+    positionSampleCount: number;
+    headSampleCount: number;
+    hasPosition: boolean;
+    lastPosition: Record<string, unknown> | null;
+  };
+};
+
+export type PlayersResponse = {
+  replayId: string;
+  players: Player[];
+  recorder: { name: string | null; uuid: string; entityId: number | null } | null;
+  timeModel: TimeModel;
+  spanGapNote: string;
+  meta: Record<string, unknown>;
+};
+
+export type TimeModel = {
+  durationMs: number;
+  packetsTotal: number;
+  packetsAtT0: number;
+  packetsAfterT0: number;
+  lastPacketTimeMs: number;
+  t0IsInitialState: boolean;
+  note: string;
+  unverified: string;
+};
+
+export type EventCounts = {
+  health: number;
+  death: number;
+  combat: number;
+  animation: number;
+  hurtAnimation: number;
+  damageEvent: number;
+  sound: number;
+  blockChange: number;
+};
+
+export type PlayerChoice = {
+  uuid: string;
+  name: string | null;
+  entityId: number | null;
+  role: string;
+  coverage: "none" | "partial" | "full" | string;
+  selectable: boolean;
+};
+
+export type TimelineSection = {
+  id: string;
+  startMs: number;
+  endMs: number;
+  label: string;
+  leadPlayerUuid: string | null;
+  lead: { role: string; name: string | null; uuid: string; entityId: number | null } | null;
+  leadCoverage: "none" | "partial" | "full" | string;
+  leadWarning: string | null;
+  usable: boolean;
+  overlaps: boolean;
+  playerChoices: PlayerChoice[];
+};
+
+export type TimelineDocument = {
+  format: string;
+  formatVersion: number;
+  notReplayModFormat: boolean;
+  note: string;
+  projectId: string;
+  replayId: string;
+  sha256: string;
+  durationMs: number;
+  timeModel: TimeModel;
+  counts: { entities?: number; moddedEntitiesUnnamed?: number; gameplay: EventCounts; initialState: EventCounts };
+  meta: Record<string, unknown>;
+  recorder: { name: string | null; uuid: string; entityId: number | null } | null;
+  spanGapNote: string;
+  players: Player[];
+  sections: TimelineSection[];
 };
 
 export type FsEntry = { name: string; path: string; kind: "dir" | "mcpr" };

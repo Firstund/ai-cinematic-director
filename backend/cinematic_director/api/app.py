@@ -54,7 +54,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="AI Minecraft Cinematic Director",
         version=__version__,
-        description="Phase 1 local API. The original .mcpr is never modified.",
+        description="Phase 2 local API. The original .mcpr is never modified.",
         lifespan=lifespan,
     )
     app.state.settings = cfg

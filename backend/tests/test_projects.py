@@ -4,13 +4,13 @@ import json
 def test_health_and_capabilities(client):
     health = client.get("/api/health")
     assert health.status_code == 200
-    assert health.json()["phase"] == 1
+    assert health.json()["phase"] == 2
     body = client.get("/api/capabilities").json()
     types = {item["type"]: item["available"] for item in body["jobs"]}
     assert types["demo"] is True
     assert types["replay_import"] is True
+    assert types["replaystudio_extract"] is True
     assert types["ffmpeg_extract_frames"] is False
-    assert types["replaystudio_extract"] is False
     assert types["qwen_analyze_frames"] is False
 
 

@@ -2,6 +2,8 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, listJobs, listReplays } from "../api";
 import { FileBrowser } from "../components/FileBrowser";
 import { JobPanel } from "../components/JobPanel";
+import { PlayersPanel } from "../components/PlayersPanel";
+import { TimelinePanel } from "../components/TimelinePanel";
 import type { Job, Project, Replay } from "../types";
 
 const META_LABELS: Record<string, string> = {
@@ -29,6 +31,8 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedReplay, setSelectedReplay] = useState<string | null>(null);
+  const [boardKey, setBoardKey] = useState(0);
 
   const reload = useCallback(async () => {
     const [nextProject, nextReplays, nextJobs] = await Promise.all([
@@ -40,6 +44,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
     setName(nextProject.name);
     setReplays(nextReplays);
     setJobs(nextJobs);
+    setSelectedReplay((current) => current ?? nextReplays[0]?.id ?? null);
     setSelectedJob((current) => current ?? nextJobs[0]?.id ?? null);
   }, [projectId]);
 
@@ -132,7 +137,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
         <h2>리플레이 가져오기</h2>
         <p className="lead">
           원본 파일은 열어서 읽기만 합니다. 프로젝트 폴더에 복사본을 만들고, 그 복사본이 ZIP인지와{" "}
-          <code>metaData.json</code> 이 있는지만 확인합니다. 패킷은 읽지 않습니다.
+          <code>metaData.json</code> 이 있는지만 확인합니다. 플레이어와 사건은 아래 추출 단계에서 복사본만 읽습니다.
         </p>
         <form className="stack" onSubmit={onImport}>
           <label>
@@ -169,6 +174,49 @@ export function ProjectPage({ projectId }: { projectId: string }) {
 
       {error ? <p className="banner bad">{error}</p> : null}
 
+      {replays.length > 1 ? (
+        <div className="panel">
+          <label>
+            보고 있는 리플레이
+            <select value={selectedReplay ?? ""} onChange={(event) => setSelectedReplay(event.target.value)}>
+              {replays.map((replay) => (
+                <option key={replay.id} value={replay.id}>
+                  {replay.original_filename}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : null}
+
+      {selectedReplay ? (
+        <>
+          <PlayersPanel
+            projectId={projectId}
+            replayId={selectedReplay}
+            refreshKey={`${boardKey}`}
+            onExtract={async () => {
+              setError(null);
+              try {
+                const job = await api<Job>(`/api/projects/${projectId}/jobs`, {
+                  method: "POST",
+                  body: JSON.stringify({
+                    type: "replaystudio_extract",
+                    payload: { replay_id: selectedReplay },
+                  }),
+                });
+                setSelectedJob(job.id);
+                await reload();
+                setSelectedJob(job.id);
+              } catch (exc) {
+                setError(messageOf(exc));
+              }
+            }}
+          />
+          <TimelinePanel projectId={projectId} replayId={selectedReplay} refreshKey={`${boardKey}`} />
+        </>
+      ) : null}
+
       <div className="panel">
         <h2>가져온 파일</h2>
         {replays.length === 0 ? (
@@ -190,8 +238,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
           </button>
         </div>
         <p className="muted">
-          데모 작업은 진행 표시와 중간 저장이 되는지 보는 예시입니다. 리플레이는 건드리지 않습니다. 프레임 추출,
-          ReplayStudio, 영상 분석은 다음 단계입니다.
+          추출과 가져오기는 여기서 진행이 보입니다. 데모 작업은 진행 표시만 확인하는 예시이고 리플레이는 건드리지 않습니다.
         </p>
         {jobs.length === 0 ? <p className="muted">아직 작업이 없습니다.</p> : null}
         {jobs.length > 0 ? (
@@ -203,12 +250,20 @@ export function ProjectPage({ projectId }: { projectId: string }) {
                 className={job.id === selectedJob ? "selected" : ""}
                 onClick={() => setSelectedJob(job.id)}
               >
-                {job.type === "replay_import" ? "가져오기" : "데모"} · {STATUS_LABEL[job.status] || job.status}
+                {JOB_LABEL[job.type] || job.type} · {STATUS_LABEL[job.status] || job.status}
               </button>
             ))}
           </div>
         ) : null}
-        {selectedJob ? <JobPanel jobId={selectedJob} onActivity={() => reload().catch(() => undefined)} /> : null}
+        {selectedJob ? (
+          <JobPanel
+            jobId={selectedJob}
+            onActivity={() => {
+              setBoardKey((value) => value + 1);
+              reload().catch(() => undefined);
+            }}
+          />
+        ) : null}
       </div>
 
       <div className="panel danger-zone">
@@ -291,6 +346,12 @@ function ReplayCard({ replay }: { replay: Replay }) {
     </article>
   );
 }
+
+const JOB_LABEL: Record<string, string> = {
+  replay_import: "가져오기",
+  replaystudio_extract: "추출",
+  demo: "데모",
+};
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "대기",

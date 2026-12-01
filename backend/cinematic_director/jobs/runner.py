@@ -50,13 +50,22 @@ class EventHub:
 
 
 class JobContext:
-    def __init__(self, db: Database, job: dict[str, Any], workspace: Path, publish_log: Callable[[dict[str, Any]], None]):
+    def __init__(
+        self,
+        db: Database,
+        job: dict[str, Any],
+        workspace: Path,
+        publish_log: Callable[[dict[str, Any]], None],
+        publish_status: Callable[[], None],
+    ):
         self.db = db
         self.job_id = job["id"]
         self.project_id = job["project_id"]
         self.payload = job["payload"]
         self.workspace = workspace
+        self.step_name = ""
         self._publish_log = publish_log
+        self._publish_status = publish_status
 
     def log(self, level: str, message: str) -> dict[str, Any]:
         if level not in {"info", "warning", "error"}:
@@ -68,6 +77,19 @@ class JobContext:
     def cancelled(self) -> bool:
         job = self.db.job_get(self.job_id)
         return bool(job and job["status"] in {"cancel_requested", "cancelled"})
+
+    def detail(self, message: str) -> None:
+        job = self.db.job_get(self.job_id)
+        if job is None:
+            return
+        self.db.job_set_progress(
+            self.job_id,
+            self.step_name or job["current_step"] or "",
+            job["progress_current"],
+            job["progress_total"],
+            detail=message,
+        )
+        self._publish_status()
 
 
 class JobRunner:
@@ -121,7 +143,7 @@ class JobRunner:
             def publish_log(row: dict[str, Any]) -> None:
                 self.hub.publish(job_id, "log", row)
 
-            ctx = JobContext(self.db, job, Path(project["workspace_dir"]), publish_log)
+            ctx = JobContext(self.db, job, Path(project["workspace_dir"]), publish_log, lambda: self._publish_status(job_id))
             steps = definition.steps(job["payload"])
             done = {item["step_index"]: item for item in self.db.checkpoints(job_id)}
             last_state: dict[str, Any] = {}
@@ -135,7 +157,8 @@ class JobRunner:
                     self._log(job_id, "info", f"이미 끝난 단계라 건너뜁니다: {step.label}")
                     last_state = done[index]["state"]
                     continue
-                self.db.job_set_progress(job_id, step.name, index, total)
+                ctx.step_name = step.name
+                self.db.job_set_progress(job_id, step.name, index, total, detail=step.label)
                 self._log(job_id, "info", f"단계 시작: {step.label}")
                 self._publish_status(job_id)
                 try:
@@ -198,6 +221,7 @@ class JobRunner:
                 "started_at": job["started_at"],
                 "finished_at": job["finished_at"],
                 "updated_at": job["updated_at"],
+                "progress_detail": job.get("progress_detail"),
             },
         )
 
