@@ -1,0 +1,131 @@
+# Phase 1 HTTP API
+
+로컬 서버 기본 주소는 `http://127.0.0.1:8765` 입니다. 인증은 없습니다. 이 주소는 루프백만 엽니다. 다른 PC에서 열지 않습니다.
+
+서버가 켜져 있으면 `http://127.0.0.1:8765/docs` 에 요청 형식이 있습니다. Codex는 아래 CLI를 써도 되고, HTTP를 직접 써도 됩니다.
+
+```text
+.venv\Scripts\cinematic.exe --json <명령>
+```
+
+`--json` 이면 표준 출력은 JSON만 나옵니다. 실패하면 종료 코드 1이고, 표준 오류에 `detail` 문장이 나옵니다. `lmstudio` 명령은 서버에는 닿았지만 LM Studio가 꺼져 있으면 종료 코드 2입니다.
+
+환경 변수 `CINEMATIC_API` 가 있으면 그 주소를 씁니다. 없으면 `http://127.0.0.1` 와 `CINEMATIC_PORT`(기본 8765)를 붙입니다.
+
+## 작업 시스템
+
+작업은 이름이 있는 단계의 목록입니다. 각 단계가 끝나면 SQLite `checkpoints` 에 그 단계의 상태가 저장됩니다. 프로세스가 죽으면 다음 시작 때 `running` 이던 작업은 `interrupted` 가 됩니다.
+
+- `POST /api/jobs/{id}/resume` 는 실패한, 취소된, 멈춘 작업을 마지막 성공 단계 다음부터 다시 돌립니다.
+- `POST /api/jobs/{id}/retry` 는 체크포인트를 지우고 처음부터 다시 돌립니다.
+- `POST /api/jobs/{id}/cancel` 은 대기 중이면 바로 취소하고, 실행 중이면 단계 사이에서 멈춥니다.
+
+진행은 `GET /api/jobs/{id}/events` (SSE)로 보냅니다. 이벤트 이름은 `snapshot`, `log`, `checkpoint`, `status`, `done` 입니다. 15초마다 `: heartbeat` 주석이 갑니다. 작업이 이미 끝났으면 `snapshot` 과 `done` 을 보내고 스트림을 닫습니다. 화면은 이 스트림만 쓰고, 진행을 위해 반복 요청하지 않습니다.
+
+CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 읽습니다.
+
+### 지금 실행되는 작업
+
+| type | 하는 일 |
+| --- | --- |
+| `demo` | 준비 → 중간 저장 → 마무리. 파일을 건드리지 않습니다. `payload.step_delay_ms` 로 단계 사이 대기(밀리초, 0~10000, 기본 400)를 바꿉니다. |
+| `replay_import` | 원본 `.mcpr` 을 읽기 전용으로 복사하고, 복사본이 ZIP인지와 `metaData.json` 만 확인합니다. |
+
+`replay_import` 단계: `stat_source`, `copy_and_hash`, `validate_zip`, `save_record`.
+
+원본은 `rb` 로만 엽니다. 복사본은 `data/projects/<프로젝트>/replays/<replay_id>.mcpr` 입니다. 실패하면 만들다 만 복사본만 지웁니다.
+
+### 예약만 된 작업
+
+`ffmpeg_extract_frames`, `replaystudio_extract`, `qwen_analyze_frames` 를 요청하면 HTTP 400, `code` 는 `not_in_this_phase` 입니다. 이 이름들은 다음 단계에서 `backend/cinematic_director/jobs/registry.py` 의 `JOBS` 에 구현을 넣으면 켜집니다. 그 파일 맨 위 주석에 넣는 방법이 있습니다.
+
+규칙을 지키려면, 가져오기가 끝난 뒤에는 프로젝트 폴더의 복사본만 읽고 원본 `.mcpr` 은 열지 않는 것이 맞습니다. ReplayMod 패킷 구조나 LM Studio 필드를 새로 가정하지 않습니다.
+
+## 엔드포인트
+
+공통 오류 모양:
+
+```json
+{"detail": "한국어 문장", "code": "bad_request"}
+```
+
+### 서버
+
+- `GET /api/health` → `{"ok": true, "version": "0.1.0", "phase": 1}`
+- `GET /api/capabilities` → 실행 가능한 작업과 예약된 작업
+
+### 설정과 LM Studio
+
+- `GET /api/settings`
+- `PUT /api/settings` body: `{"lm_studio_base_url": "http://localhost:1234/v1", "lm_studio_api_key": null}`
+
+`lm_studio_api_key` 를 생략하면 기존 토큰을 유지합니다. 빈 문자열이면 기본 자리표시자로 되돌립니다. 응답에는 토큰 값이 없고 `api_key_mode` 만 있습니다. `default_placeholder` 는 공식 예시와 같이 `Authorization: Bearer lm-studio` 를 보냅니다. `custom` 은 저장한 토큰을 보냅니다.
+
+- `GET /api/lmstudio/status`
+
+응답에 넣는 LM Studio 필드는 다음뿐입니다.
+
+- `GET {base}/models` 의 `data[].id` ([문서](https://lmstudio.ai/docs/developer/openai-compat/models))
+- `GET {root}/api/v1/models` 의 `models[].key`, `display_name`, `type`, `format`, `quantization.name`, `capabilities.vision`, `max_context_length`, `loaded_instances`, `loaded_instances[].config.context_length` ([문서](https://lmstudio.ai/docs/developer/rest/list))
+
+`vision_model_loaded` 는 `capabilities.vision == true` 이고 `loaded_instances` 가 비어 있지 않은 모델이 있을 때만 true입니다. `loaded_context_length` 는 그 모델의 `config.context_length` 가 정수일 때만 채웁니다. 키가 없으면 `context_length_exposed` 는 false이고 숫자를 만들지 않습니다. 연결 실패와 HTTP 오류는 `reachable` 과 `notes` 로 구분합니다. VRAM은 없습니다.
+
+CLI: `cinematic lmstudio`, `cinematic settings get`, `cinematic settings set --base-url http://localhost:1234/v1`
+
+### 폴더 목록
+
+- `GET /api/fs/list?path=C:\Users`
+
+폴더와 `.mcpr` 만 돌려줍니다. 파일 내용은 읽지 않습니다. 쓰기도 하지 않습니다. `path` 를 생략하면 사용자 홈 폴더입니다.
+
+### 프로젝트
+
+- `GET /api/projects`
+- `POST /api/projects` body `{"name": "새로운 세계"}` → 201
+- `GET /api/projects/{id}`
+- `PATCH /api/projects/{id}` body `{"name": "다른 이름"}`
+- `DELETE /api/projects/{id}`
+
+삭제는 `data/projects/<id>` 만 지웁니다. 진행 중인 작업이 있으면 거절합니다. 원본 리플레이 경로는 지우지 않습니다.
+
+CLI: `projects list|create|get|rename|delete`
+
+### 리플레이
+
+- `GET /api/projects/{id}/replays`
+- `POST /api/projects/{id}/replays` body `{"source_path": "C:\\clips\\take.mcpr"}` → 202, 작업 객체
+
+경로는 서버가 읽습니다. 브라우저 파일 선택기는 전체 경로를 주지 않으므로, 화면의 찾아보기는 이 서버가 폴더를 읽어 절대 경로를 고릅니다. 앞뒤 따옴표는 제거합니다. 확장자는 `.mcpr` 만 받습니다.
+
+저장하는 메타데이터 요약의 키는 파일에 있는 이름 그대로입니다. `mcversion`, `duration`(밀리초), `date`(유닉스 밀리초), `protocol`, `fileFormat`, `fileFormatVersion`, `generator`, `serverName`, `customServerName`, `singleplayer`, `selfId`, `players`. 모르는 키는 `uninterpreted_keys` 에만 적고 `metadata` 원문에 남깁니다. `fileFormatVersion >= 13` 인데 `protocol` 이 없어도 번호를 추측하지 않고 경고만 남깁니다.
+
+CLI:
+
+```text
+cinematic replays import <project_id> --file C:\clips\take.mcpr --wait
+cinematic replays list <project_id>
+```
+
+### 작업
+
+- `GET /api/projects/{id}/jobs`
+- `POST /api/projects/{id}/jobs` body `{"type": "demo", "payload": {"step_delay_ms": 0}}` → 202
+- `GET /api/jobs/{id}` 로그와 체크포인트 포함. 체크포인트의 내부 state는 응답에 넣지 않습니다.
+- `GET /api/jobs/{id}/logs`
+- `POST /api/jobs/{id}/resume`
+- `POST /api/jobs/{id}/retry`
+- `POST /api/jobs/{id}/cancel`
+- `GET /api/jobs/{id}/events`
+
+상태 값: `queued`, `running`, `cancel_requested`, `succeeded`, `failed`, `cancelled`, `interrupted`.
+
+CLI: `jobs list|get|logs|resume|retry|cancel|wait|demo`
+
+## 데이터 위치
+
+기본 데이터 폴더는 저장소의 `data/` 입니다. `CINEMATIC_DATA_DIR` 로 바꿀 수 있습니다.
+
+- `data/app.sqlite` 프로젝트, 리플레이 기록, 작업, 체크포인트, 로그, LM Studio 설정
+- `data/projects/<id>/replays/<replay_id>.mcpr` 복사본
+
+SQLite 파일과 복사본은 git에 넣지 않습니다.

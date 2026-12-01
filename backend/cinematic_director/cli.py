@@ -1,0 +1,344 @@
+"""Command line for Codex and for checking the running app.
+
+The server must already be running (start.bat). This talks to it over HTTP.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from typing import Any
+
+import httpx
+
+from cinematic_director.config import load_env_file, repo_root
+
+
+def console() -> None:
+    raise SystemExit(main())
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_env_file(repo_root() / ".env")
+    parser = argparse.ArgumentParser(
+        prog="cinematic",
+        description="AI 시네마틱 디렉터 Phase 1. 서버가 켜져 있어야 합니다.",
+    )
+    parser.add_argument("--api", default=None, help="서버 주소. 기본은 http://127.0.0.1:8765")
+    parser.add_argument("--json", action="store_true", help="응답 JSON만 출력합니다.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    health = sub.add_parser("health", help="서버가 켜져 있는지 확인합니다.")
+    health.set_defaults(func=_health)
+
+    lm = sub.add_parser("lmstudio", help="LM Studio 연결 상태를 확인합니다.")
+    lm.set_defaults(func=_lmstudio)
+
+    settings = sub.add_parser("settings", help="LM Studio 주소와 토큰")
+    settings_sub = settings.add_subparsers(dest="settings_cmd", required=True)
+    settings_get = settings_sub.add_parser("get")
+    settings_get.set_defaults(func=_settings_get)
+    settings_set = settings_sub.add_parser("set")
+    settings_set.add_argument("--base-url", required=True)
+    settings_set.add_argument("--api-key", default=None, help="비우면 자리표시자로 되돌립니다. 생략하면 유지합니다.")
+    settings_set.set_defaults(func=_settings_set)
+
+    projects = sub.add_parser("projects", help="프로젝트")
+    projects_sub = projects.add_subparsers(dest="projects_cmd", required=True)
+    projects_list = projects_sub.add_parser("list")
+    projects_list.set_defaults(func=_projects_list)
+    projects_create = projects_sub.add_parser("create")
+    projects_create.add_argument("--name", required=True)
+    projects_create.set_defaults(func=_projects_create)
+    projects_get = projects_sub.add_parser("get")
+    projects_get.add_argument("project_id")
+    projects_get.set_defaults(func=_projects_get)
+    projects_rename = projects_sub.add_parser("rename")
+    projects_rename.add_argument("project_id")
+    projects_rename.add_argument("--name", required=True)
+    projects_rename.set_defaults(func=_projects_rename)
+    projects_delete = projects_sub.add_parser("delete")
+    projects_delete.add_argument("project_id")
+    projects_delete.set_defaults(func=_projects_delete)
+
+    replays = sub.add_parser("replays", help="리플레이 복사본")
+    replays_sub = replays.add_subparsers(dest="replays_cmd", required=True)
+    replays_list = replays_sub.add_parser("list")
+    replays_list.add_argument("project_id")
+    replays_list.set_defaults(func=_replays_list)
+    replays_import = replays_sub.add_parser("import")
+    replays_import.add_argument("project_id")
+    replays_import.add_argument("--file", required=True, dest="source_path")
+    replays_import.add_argument("--wait", action="store_true", help="작업이 끝날 때까지 SSE로 기다립니다.")
+    replays_import.add_argument("--timeout", type=float, default=None)
+    replays_import.set_defaults(func=_replays_import)
+
+    jobs = sub.add_parser("jobs", help="작업")
+    jobs_sub = jobs.add_subparsers(dest="jobs_cmd", required=True)
+    jobs_list = jobs_sub.add_parser("list")
+    jobs_list.add_argument("project_id")
+    jobs_list.set_defaults(func=_jobs_list)
+    jobs_get = jobs_sub.add_parser("get")
+    jobs_get.add_argument("job_id")
+    jobs_get.set_defaults(func=_jobs_get)
+    jobs_logs = jobs_sub.add_parser("logs")
+    jobs_logs.add_argument("job_id")
+    jobs_logs.set_defaults(func=_jobs_logs)
+    for name, func in (
+        ("resume", _jobs_resume),
+        ("retry", _jobs_retry),
+        ("cancel", _jobs_cancel),
+    ):
+        item = jobs_sub.add_parser(name)
+        item.add_argument("job_id")
+        item.set_defaults(func=func)
+    jobs_wait = jobs_sub.add_parser("wait", help="SSE로 작업이 끝날 때까지 기다립니다.")
+    jobs_wait.add_argument("job_id")
+    jobs_wait.add_argument("--timeout", type=float, default=None)
+    jobs_wait.set_defaults(func=_jobs_wait)
+    jobs_demo = jobs_sub.add_parser("demo")
+    jobs_demo.add_argument("project_id")
+    jobs_demo.add_argument("--wait", action="store_true")
+    jobs_demo.add_argument("--timeout", type=float, default=None)
+    jobs_demo.add_argument("--step-delay-ms", type=int, default=0)
+    jobs_demo.set_defaults(func=_jobs_demo)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except httpx.HTTPError as exc:
+        print(
+            "서버에 연결하지 못했습니다. start.bat 으로 프로그램을 먼저 켜 주세요.\n" + str(exc),
+            file=sys.stderr,
+        )
+        return 1
+    except CliError as exc:
+        if args.json and exc.body is not None:
+            print(json.dumps(exc.body, ensure_ascii=False))
+        else:
+            print(exc.message, file=sys.stderr)
+        return exc.code
+
+
+class CliError(Exception):
+    def __init__(self, message: str, code: int = 1, body: Any = None):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.body = body
+
+
+def _api(args: argparse.Namespace) -> str:
+    if args.api:
+        return args.api.rstrip("/")
+    env = os.environ.get("CINEMATIC_API")
+    if env:
+        return env.rstrip("/")
+    port = os.environ.get("CINEMATIC_PORT", "8765")
+    return f"http://127.0.0.1:{port}"
+
+
+def _request(args: argparse.Namespace, method: str, path: str, body: dict | None = None) -> Any:
+    response = httpx.request(method, _api(args) + path, json=body, timeout=30)
+    if response.status_code >= 400:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {"detail": response.text[:500]}
+        detail = payload.get("detail") if isinstance(payload, dict) else response.text
+        raise CliError(str(detail or response.status_code), code=1, body=payload)
+    if response.status_code == 204 or not response.content:
+        return None
+    return response.json()
+
+
+def _emit(args: argparse.Namespace, payload: Any, lines: list[str]) -> int:
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        for line in lines:
+            print(line)
+    return 0
+
+
+def _health(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", "/api/health")
+    return _emit(args, payload, [f"서버가 켜져 있습니다. Phase {payload.get('phase')} ({payload.get('version')})"])
+
+
+def _lmstudio(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", "/api/lmstudio/status")
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0 if payload.get("reachable") else 2
+    print(f"주소: {payload.get('base_url')}")
+    print("연결: " + ("됨" if payload.get("reachable") else "안 됨"))
+    vision = payload.get("vision_model_loaded")
+    if vision is True:
+        print(f"비전 모델 로드: 예 ({payload.get('selected_vision_model')})")
+    elif vision is False:
+        print("비전 모델 로드: 아니오")
+    else:
+        print("비전 모델 로드: 알 수 없음")
+    if payload.get("context_length_exposed"):
+        print(f"로드된 컨텍스트 길이: {payload.get('loaded_context_length')}")
+    else:
+        print("로드된 컨텍스트 길이: API가 알려주지 않음")
+    for note in payload.get("notes") or []:
+        print(f"- {note}")
+    return 0 if payload.get("reachable") else 2
+
+
+def _settings_get(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", "/api/settings")
+    return _emit(
+        args,
+        payload,
+        [f"주소: {payload.get('lm_studio_base_url')}", f"토큰: {payload.get('api_key_mode')}"],
+    )
+
+
+def _settings_set(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {"lm_studio_base_url": args.base_url}
+    if args.api_key is not None:
+        body["lm_studio_api_key"] = args.api_key
+    payload = _request(args, "PUT", "/api/settings", body)
+    return _emit(args, payload, ["저장했습니다.", f"주소: {payload.get('lm_studio_base_url')}"])
+
+
+def _projects_list(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", "/api/projects")
+    lines = [f"{item['id']}  {item['name']}" for item in payload] or ["프로젝트가 없습니다."]
+    return _emit(args, payload, lines)
+
+
+def _projects_create(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", "/api/projects", {"name": args.name})
+    return _emit(args, payload, [f"만들었습니다. {payload['id']}  {payload['name']}"])
+
+
+def _projects_get(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}")
+    return _emit(args, payload, [f"{payload['id']}  {payload['name']}", payload["workspace_dir"]])
+
+
+def _projects_rename(args: argparse.Namespace) -> int:
+    payload = _request(args, "PATCH", f"/api/projects/{args.project_id}", {"name": args.name})
+    return _emit(args, payload, [f"이름을 바꿨습니다. {payload['name']}"])
+
+
+def _projects_delete(args: argparse.Namespace) -> int:
+    payload = _request(args, "DELETE", f"/api/projects/{args.project_id}")
+    return _emit(args, payload, ["프로젝트를 삭제했습니다. 원본 리플레이 파일은 그대로입니다."])
+
+
+def _replays_list(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/replays")
+    lines = [f"{item['id']}  {item['sha256']}  {item['original_path']}" for item in payload] or ["가져온 리플레이가 없습니다."]
+    return _emit(args, payload, lines)
+
+
+def _replays_import(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/replays",
+        {"source_path": args.source_path},
+    )
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"가져오기 작업을 시작했습니다. {payload['id']}"])
+
+
+def _jobs_list(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/jobs")
+    lines = [f"{item['id']}  {item['type']}  {item['status']}" for item in payload] or ["작업이 없습니다."]
+    return _emit(args, payload, lines)
+
+
+def _jobs_get(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/jobs/{args.job_id}")
+    return _emit(args, payload, [f"{payload['type']}  {payload['status']}", payload.get("error") or ""])
+
+
+def _jobs_logs(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/jobs/{args.job_id}/logs")
+    lines = [f"[{item['level']}] {item['message']}" for item in payload]
+    return _emit(args, payload, lines or ["로그가 없습니다."])
+
+
+def _jobs_resume(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", f"/api/jobs/{args.job_id}/resume")
+    return _emit(args, payload, [f"이어서 실행합니다. {payload['status']}"])
+
+
+def _jobs_retry(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", f"/api/jobs/{args.job_id}/retry")
+    return _emit(args, payload, [f"처음부터 다시 실행합니다. {payload['status']}"])
+
+
+def _jobs_cancel(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", f"/api/jobs/{args.job_id}/cancel")
+    return _emit(args, payload, [f"취소 상태: {payload['status']}"])
+
+
+def _jobs_demo(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/jobs",
+        {"type": "demo", "payload": {"step_delay_ms": args.step_delay_ms}},
+    )
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"데모 작업을 시작했습니다. {payload['id']}"])
+
+
+def _jobs_wait(args: argparse.Namespace) -> int:
+    return _wait(args, args.job_id)
+
+
+def _wait(args: argparse.Namespace, job_id: str) -> int:
+    url = _api(args) + f"/api/jobs/{job_id}/events"
+    timeout = args.timeout if getattr(args, "timeout", None) else None
+    event_name = None
+    data_lines: list[str] = []
+    final: dict[str, Any] | None = None
+    with httpx.stream("GET", url, timeout=timeout) as response:
+        if response.status_code >= 400:
+            body = response.read().decode("utf-8", errors="replace")
+            raise CliError(body[:500] or str(response.status_code))
+        for line in response.iter_lines():
+            if line == "":
+                if event_name and data_lines:
+                    raw = "\n".join(data_lines)
+                    try:
+                        payload = json.loads(raw)
+                    except json.JSONDecodeError:
+                        payload = {"raw": raw}
+                    if not args.json and event_name == "log" and isinstance(payload, dict):
+                        print(f"[{payload.get('level')}] {payload.get('message')}")
+                    if event_name == "done" and isinstance(payload, dict):
+                        final = payload
+                        break
+                event_name = None
+                data_lines = []
+                continue
+            if line.startswith(":"):
+                continue
+            if line.startswith("event:"):
+                event_name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line.split(":", 1)[1].strip())
+    if final is None:
+        raise CliError("작업 스트림이 끝나기 전에 연결이 끊겼습니다.")
+    status = final.get("status")
+    if args.json:
+        print(json.dumps(final, ensure_ascii=False))
+    else:
+        print(f"작업 상태: {status}")
+        if final.get("error"):
+            print(final["error"])
+    return 0 if status == "succeeded" else 1

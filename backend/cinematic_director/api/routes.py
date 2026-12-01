@@ -1,0 +1,321 @@
+"""JSON routes. Progress is pushed with Server-Sent Events, not polling."""
+
+from __future__ import annotations
+
+import json
+import queue
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from cinematic_director import __version__
+from cinematic_director.db import new_id
+from cinematic_director.errors import UserFacingError
+from cinematic_director.fsbrowse import list_directory
+from cinematic_director.jobs.registry import JOBS, get_job as lookup_job, list_capabilities
+from cinematic_director.jobs.runner import TERMINAL
+from cinematic_director.lmstudio import api_key_mode, check_connection, normalize_base_url
+from cinematic_director.replay_files import normalize_entered_path
+
+
+class ProjectBody(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class SettingsBody(BaseModel):
+    lm_studio_base_url: str
+    lm_studio_api_key: str | None = None
+
+
+class ReplayBody(BaseModel):
+    source_path: str
+
+
+class JobBody(BaseModel):
+    type: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+def register_routes(app: FastAPI) -> None:
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "version": __version__, "phase": 1}
+
+    @app.get("/api/capabilities")
+    def capabilities():
+        return {
+            "phase": 1,
+            "version": __version__,
+            "jobs": list_capabilities(),
+            "rules": [
+                "원본 .mcpr 은 읽기만 하고, 프로젝트 폴더의 복사본만 사용합니다.",
+                "LM Studio에 MP4를 직접 보내지 않습니다. Phase 0에서 그 경로는 거절되었습니다.",
+                "긴 작업은 이 컴퓨터의 백그라운드 작업으로 돌고, 진행은 SSE로 전달합니다.",
+            ],
+        }
+
+    @app.get("/api/settings")
+    def get_settings(request: Request):
+        db = request.app.state.db
+        base_url = db.setting_get("lm_studio_base_url")
+        stored_key = db.setting_get("lm_studio_api_key") or ""
+        return {"lm_studio_base_url": base_url, "api_key_mode": api_key_mode(stored_key)}
+
+    @app.put("/api/settings")
+    def put_settings(body: SettingsBody, request: Request):
+        db = request.app.state.db
+        url = normalize_base_url(body.lm_studio_base_url)
+        db.setting_set("lm_studio_base_url", url)
+        if body.lm_studio_api_key is not None:
+            db.setting_set("lm_studio_api_key", body.lm_studio_api_key.strip())
+        stored_key = db.setting_get("lm_studio_api_key") or ""
+        return {"lm_studio_base_url": url, "api_key_mode": api_key_mode(stored_key)}
+
+    @app.get("/api/lmstudio/status")
+    def lmstudio_status(request: Request):
+        db = request.app.state.db
+        base_url = db.setting_get("lm_studio_base_url") or ""
+        api_key = db.setting_get("lm_studio_api_key") or ""
+        report = check_connection(base_url, api_key)
+        blob = json.dumps(report, ensure_ascii=False)
+        secret = api_key.strip()
+        if secret and secret in blob:
+            raise UserFacingError("상태 응답에 토큰이 포함되어 전송을 멈췄습니다.", status_code=500, code="internal")
+        return report
+
+    @app.get("/api/fs/list")
+    def fs_list(request: Request, path: str | None = None):
+        del request
+        return list_directory(path)
+
+    @app.get("/api/projects")
+    def list_projects(request: Request):
+        return request.app.state.db.project_list()
+
+    @app.post("/api/projects", status_code=201)
+    def create_project(body: ProjectBody, request: Request):
+        name = _clean_name(body.name)
+        project_id = new_id()
+        settings = request.app.state.settings
+        workspace = (settings.data_dir / "projects" / project_id).resolve()
+        _assert_inside(workspace, settings.data_dir)
+        (workspace / "replays").mkdir(parents=True, exist_ok=True)
+        return request.app.state.db.project_insert(project_id, name, str(workspace))
+
+    @app.get("/api/projects/{project_id}")
+    def get_project(project_id: str, request: Request):
+        project = request.app.state.db.project_get(project_id)
+        if project is None:
+            raise UserFacingError("프로젝트를 찾지 못했습니다.", status_code=404, code="not_found")
+        return project
+
+    @app.patch("/api/projects/{project_id}")
+    def rename_project(project_id: str, body: ProjectBody, request: Request):
+        db = request.app.state.db
+        if db.project_get(project_id) is None:
+            raise UserFacingError("프로젝트를 찾지 못했습니다.", status_code=404, code="not_found")
+        db.project_rename(project_id, _clean_name(body.name))
+        return db.project_get(project_id)
+
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str, request: Request):
+        db = request.app.state.db
+        project = db.project_get(project_id)
+        if project is None:
+            raise UserFacingError("프로젝트를 찾지 못했습니다.", status_code=404, code="not_found")
+        active = [job for job in db.job_list(project_id) if job["status"] in {"queued", "running", "cancel_requested"}]
+        if active:
+            raise UserFacingError("진행 중인 작업이 있습니다. 작업이 끝난 뒤에 프로젝트를 삭제하세요.")
+        workspace = Path(project["workspace_dir"])
+        _assert_inside(workspace, request.app.state.settings.data_dir)
+        if workspace.exists():
+            shutil.rmtree(workspace)
+        db.project_delete(project_id)
+        return {"ok": True, "id": project_id}
+
+    @app.get("/api/projects/{project_id}/replays")
+    def list_replays(project_id: str, request: Request):
+        _require_project(request, project_id)
+        return request.app.state.db.replay_list(project_id)
+
+    @app.post("/api/projects/{project_id}/replays", status_code=202)
+    def import_replay(project_id: str, body: ReplayBody, request: Request):
+        _require_project(request, project_id)
+        _resolve_mcpr(body.source_path)
+        return _enqueue(
+            request,
+            project_id,
+            "replay_import",
+            {"source_path": body.source_path, "replay_id": new_id()},
+        )
+
+    @app.get("/api/projects/{project_id}/jobs")
+    def list_jobs(project_id: str, request: Request):
+        _require_project(request, project_id)
+        return [_present_job(request, job["id"], with_logs=False) for job in request.app.state.db.job_list(project_id)]
+
+    @app.post("/api/projects/{project_id}/jobs", status_code=202)
+    def create_job(project_id: str, body: JobBody, request: Request):
+        _require_project(request, project_id)
+        payload = dict(body.payload)
+        if body.type == "replay_import":
+            source = payload.get("source_path")
+            if not isinstance(source, str):
+                raise UserFacingError("source_path 가 필요합니다.")
+            _resolve_mcpr(source)
+            payload.setdefault("replay_id", new_id())
+        elif body.type not in JOBS:
+            lookup_job(body.type)
+        return _enqueue(request, project_id, body.type, payload)
+
+    @app.get("/api/jobs/{job_id}")
+    def read_job(job_id: str, request: Request):
+        return _present_job(request, job_id, with_logs=True)
+
+    @app.get("/api/jobs/{job_id}/logs")
+    def get_logs(job_id: str, request: Request):
+        if request.app.state.db.job_get(job_id) is None:
+            raise UserFacingError("작업을 찾지 못했습니다.", status_code=404, code="not_found")
+        return request.app.state.db.logs(job_id)
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str, request: Request):
+        db = request.app.state.db
+        if db.job_get(job_id) is None:
+            raise UserFacingError("작업을 찾지 못했습니다.", status_code=404, code="not_found")
+        status = db.job_request_cancel(job_id)
+        if status is None:
+            raise UserFacingError("이미 끝난 작업은 취소할 수 없습니다.", code="not_cancellable")
+        return _present_job(request, job_id, with_logs=False)
+
+    @app.post("/api/jobs/{job_id}/resume")
+    def resume_job(job_id: str, request: Request):
+        return _requeue(request, job_id, clear_checkpoints=False)
+
+    @app.post("/api/jobs/{job_id}/retry")
+    def retry_job(job_id: str, request: Request):
+        return _requeue(request, job_id, clear_checkpoints=True)
+
+    @app.get("/api/jobs/{job_id}/events")
+    def job_events(job_id: str, request: Request):
+        db = request.app.state.db
+        if db.job_get(job_id) is None:
+            raise UserFacingError("작업을 찾지 못했습니다.", status_code=404, code="not_found")
+        hub = request.app.state.hub
+
+        def generate():
+            box = hub.subscribe(job_id)
+            try:
+                snapshot = _present_job(request, job_id, with_logs=True)
+                yield _sse("snapshot", snapshot)
+                if snapshot["status"] in TERMINAL:
+                    yield _sse("done", {"status": snapshot["status"], "error": snapshot["error"], "result": snapshot["result"]})
+                    return
+                while True:
+                    try:
+                        event_type, data = box.get(timeout=15)
+                    except queue.Empty:
+                        yield ": heartbeat\n\n"
+                        current = db.job_get(job_id)
+                        if current and current["status"] in TERMINAL:
+                            fresh = _present_job(request, job_id, with_logs=True)
+                            yield _sse("snapshot", fresh)
+                            yield _sse("done", {"status": fresh["status"], "error": fresh["error"], "result": fresh["result"]})
+                            return
+                        continue
+                    yield _sse(event_type, data)
+                    if event_type == "done":
+                        return
+            finally:
+                hub.unsubscribe(job_id, box)
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+
+def _enqueue(request: Request, project_id: str, job_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+    definition = lookup_job(job_type)
+    steps = [{"name": step.name, "label": step.label} for step in definition.steps(payload)]
+    job = request.app.state.db.job_insert(new_id(), project_id, job_type, payload, steps)
+    request.app.state.runner.start(job["id"])
+    return _present_job(request, job["id"], with_logs=False)
+
+
+def _requeue(request: Request, job_id: str, *, clear_checkpoints: bool) -> dict[str, Any]:
+    db = request.app.state.db
+    if db.job_get(job_id) is None:
+        raise UserFacingError("작업을 찾지 못했습니다.", status_code=404, code="not_found")
+    if not db.job_requeue(job_id, clear_checkpoints=clear_checkpoints):
+        raise UserFacingError(
+            "끝나지 않은 작업은 이어서 실행할 수 없습니다. 끝난 뒤, 실패한 뒤, 또는 멈춘 뒤에 다시 하세요.",
+            code="not_resumable",
+        )
+    request.app.state.runner.start(job_id)
+    return _present_job(request, job_id, with_logs=False)
+
+
+def _present_job(request: Request, job_id: str, *, with_logs: bool) -> dict[str, Any]:
+    db = request.app.state.db
+    job = db.job_get(job_id)
+    if job is None:
+        raise UserFacingError("작업을 찾지 못했습니다.", status_code=404, code="not_found")
+    checkpoints = [
+        {"step_index": item["step_index"], "step_name": item["step_name"], "created_at": item["created_at"]}
+        for item in db.checkpoints(job_id)
+    ]
+    body = {**job, "checkpoints": checkpoints}
+    if with_logs:
+        body["logs"] = db.logs(job_id)
+    else:
+        body["logs"] = []
+    return body
+
+
+def _require_project(request: Request, project_id: str) -> dict[str, Any]:
+    project = request.app.state.db.project_get(project_id)
+    if project is None:
+        raise UserFacingError("프로젝트를 찾지 못했습니다.", status_code=404, code="not_found")
+    return project
+
+
+def _clean_name(name: str) -> str:
+    text = name.strip()
+    if not text:
+        raise UserFacingError("프로젝트 이름을 입력해 주세요.")
+    if len(text) > 200:
+        raise UserFacingError("프로젝트 이름은 200자 이하로 해 주세요.")
+    return text
+
+
+def _resolve_mcpr(raw: str) -> Path:
+    entered = normalize_entered_path(raw)
+    if not entered:
+        raise UserFacingError("리플레이 파일 경로를 입력해 주세요.")
+    path = Path(entered)
+    if not path.is_absolute():
+        path = (Path.cwd() / path).resolve()
+    else:
+        path = path.resolve()
+    if path.suffix.lower() != ".mcpr":
+        raise UserFacingError("Replay Mod 파일(.mcpr)만 가져옵니다.")
+    if not path.is_file():
+        raise UserFacingError(f"파일을 찾지 못했습니다: {path}")
+    return path
+
+
+def _assert_inside(path: Path, root: Path) -> None:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError as exc:
+        raise UserFacingError("프로젝트 폴더가 데이터 폴더 밖을 가리킵니다.", code="unsafe_path") from exc
+
+
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
