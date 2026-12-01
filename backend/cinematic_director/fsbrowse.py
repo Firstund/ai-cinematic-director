@@ -32,7 +32,9 @@ def default_directory() -> Path:
     return Path.cwd()
 
 
-def list_directory(raw: str | None, limit: int = 2000) -> dict:
+def list_directory(raw: str | None, limit: int = 2000, file_kind: str = "mcpr") -> dict:
+    if file_kind not in {"mcpr", "mp4"}:
+        raise UserFacingError("찾을 파일 종류는 mcpr 또는 mp4 입니다.")
     if raw:
         path = Path(raw).expanduser()
     else:
@@ -44,14 +46,17 @@ def list_directory(raw: str | None, limit: int = 2000) -> dict:
     if not resolved.exists():
         raise UserFacingError("그 폴더를 찾지 못했습니다.")
     if not resolved.is_dir():
+        if file_kind == "mp4":
+            raise UserFacingError("폴더가 아닙니다. 영상이 들어 있는 폴더를 여세요.")
         raise UserFacingError("폴더가 아닙니다. 리플레이 파일이 들어 있는 폴더를 여세요.")
     try:
         children = list(resolved.iterdir())
     except OSError as exc:
         raise UserFacingError(f"이 폴더를 읽을 수 없습니다: {exc}") from exc
 
+    suffix = f".{file_kind}"
     dirs: list[dict[str, str]] = []
-    replays: list[dict[str, str]] = []
+    files: list[dict[str, str]] = []
     for child in children:
         # Dotfolders are not where a replay is chosen from, and they clutter the list.
         if child.name.startswith("."):
@@ -59,13 +64,13 @@ def list_directory(raw: str | None, limit: int = 2000) -> dict:
         try:
             if child.is_dir():
                 dirs.append({"name": child.name, "path": str(child), "kind": "dir"})
-            elif child.is_file() and child.suffix.lower() == ".mcpr":
-                replays.append({"name": child.name, "path": str(child), "kind": "mcpr"})
+            elif child.is_file() and child.suffix.lower() == suffix:
+                files.append({"name": child.name, "path": str(child), "kind": file_kind})
         except OSError:
             continue
     dirs.sort(key=lambda item: item["name"].casefold())
-    replays.sort(key=lambda item: item["name"].casefold())
-    entries = dirs + replays
+    files.sort(key=lambda item: item["name"].casefold())
+    entries = dirs + files
     truncated = len(entries) > limit
     parent = None if resolved.parent == resolved else str(resolved.parent)
     return {

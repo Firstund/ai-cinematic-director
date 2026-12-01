@@ -31,8 +31,11 @@ export const listProjects = () => api<Project[]>("/api/projects");
 export const getProject = (id: string) => api<Project>(`/api/projects/${id}`);
 export const listReplays = (id: string) => api<Replay[]>(`/api/projects/${id}/replays`);
 export const listJobs = (id: string) => api<Job[]>(`/api/projects/${id}/jobs`);
-export const listDirectory = (path?: string) =>
-  api<FsListing>(path ? `/api/fs/list?path=${encodeURIComponent(path)}` : "/api/fs/list");
+export const listDirectory = (path?: string, kind: "mcpr" | "mp4" = "mcpr") => {
+  const params = new URLSearchParams({ kind });
+  if (path) params.set("path", path);
+  return api<FsListing>(`/api/fs/list?${params.toString()}`);
+};
 
 export function subscribeJob(
   jobId: string,

@@ -38,8 +38,8 @@ export function HomePage() {
       <div className="panel">
         <h1>프로젝트</h1>
         <p className="lead">
-          리플레이 하나를 프로젝트로 두고, 플레이어와 촬영 구간을 이 안에 모읍니다. 파일을 넣은 뒤 플레이어를
-          추출하고, 구간마다 리드를 고릅니다.
+          리플레이와 분석용 영상을 프로젝트로 두고, 같은 시각의 화면과 게임 정보를 함께 봅니다. 파일을 넣은 뒤
+          플레이어를 추출하고, 구간마다 리드를 고릅니다.
         </p>
         <form className="row" onSubmit={onCreate}>
           <label className="grow">

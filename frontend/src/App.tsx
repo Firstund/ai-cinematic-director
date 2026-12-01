@@ -33,7 +33,7 @@ export function App() {
       <LmStudioPanel />
       <main>{route.name === "home" ? <HomePage /> : <ProjectPage projectId={route.id} />}</main>
       <footer className="foot">
-        이 프로그램은 이 컴퓨터에서만 열립니다. 원본 리플레이 파일은 수정하지 않고, 프로젝트 폴더에 복사본을 만듭니다.
+        이 프로그램은 이 컴퓨터에서만 열립니다. 원본 리플레이와 원본 영상은 수정하지 않고, 프로젝트 폴더에 복사본을 만듭니다.
       </footer>
     </div>
   );

@@ -11,7 +11,8 @@ How to add a later-phase job
 4. Do not invent ReplayMod packet layouts or LM Studio fields. Comment the
    Phase 0 note or the official doc next to any new parser.
 
-Phase 2 runs ``demo``, ``replay_import``, and ``replaystudio_extract``.
+Phase 2 runs ``demo``, ``replay_import``, ``replaystudio_extract``,
+``video_import``, and ``ffmpeg_extract_frames``.
 The names below are reserved so a client cannot pretend those steps ran.
 """
 
@@ -19,26 +20,22 @@ from __future__ import annotations
 
 from cinematic_director.errors import UserFacingError
 from cinematic_director.jobs.demo import DemoJob
+from cinematic_director.jobs.frame_sample import FrameSampleJob
 from cinematic_director.jobs.replay_extract import ReplayExtractJob
 from cinematic_director.jobs.replay_import import ReplayImportJob
+from cinematic_director.jobs.video_import import VideoImportJob
 
 JOBS: dict[str, object] = {
     "demo": DemoJob(),
     "replay_import": ReplayImportJob(),
     "replaystudio_extract": ReplayExtractJob(),
+    "video_import": VideoImportJob(),
+    "ffmpeg_extract_frames": FrameSampleJob(),
 }
 
 # Not callable. Descriptions are for the UI and for Codex, not a claim that
 # the work has been verified again in this phase.
 PLANNED_JOBS = [
-    {
-        "type": "ffmpeg_extract_frames",
-        "label": "FFmpeg 프레임 추출",
-        "summary": (
-            "분석용 프레임을 뽑는 단계입니다. Phase 0에서 MP4를 LM Studio에 직접 넣는 경로는 "
-            "모두 거절되었습니다. 이 Phase에서는 실행하지 않습니다."
-        ),
-    },
     {
         "type": "qwen_analyze_frames",
         "label": "Qwen3-VL 프레임 분석",

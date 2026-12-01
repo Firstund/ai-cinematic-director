@@ -20,6 +20,8 @@ from cinematic_director.jobs.registry import JOBS, get_job as lookup_job, list_c
 from cinematic_director.jobs.runner import TERMINAL
 from cinematic_director.lmstudio import api_key_mode, check_connection, normalize_base_url
 from cinematic_director.replay_files import normalize_entered_path
+from cinematic_director.api.media import register_media_routes, resolve_mp4
+from cinematic_director.jobs.frame_sample import sampling_settings
 from cinematic_director.timeline import (
     add_section,
     delete_section,
@@ -68,6 +70,8 @@ class SplitBody(BaseModel):
 
 
 def register_routes(app: FastAPI) -> None:
+    register_media_routes(app)
+
     @app.get("/api/health")
     def health():
         return {"ok": True, "version": __version__, "phase": 2}
@@ -79,9 +83,10 @@ def register_routes(app: FastAPI) -> None:
             "version": __version__,
             "jobs": list_capabilities(),
             "rules": [
-                "원본 .mcpr 은 읽기만 하고, 프로젝트 폴더의 복사본만 사용합니다.",
-                "추출 JSON은 이 프로그램의 형식입니다. ReplayMod 형식이 아닙니다.",
+                "원본 .mcpr 과 원본 MP4 는 읽기만 하고, 프로젝트 폴더의 복사본만 사용합니다.",
+                "추출 JSON과 프레임 목록은 이 프로그램의 형식입니다. ReplayMod 형식이 아닙니다.",
                 "t=0 패킷은 초기 상태이며 재생 중 사건으로 세지 않습니다.",
+                "영상 시작이 리플레이 0초라는 보장은 없습니다. 기본 시간 맞추기는 시작 차이 0, 배속 1입니다.",
                 "LM Studio에 MP4를 직접 보내지 않습니다. Phase 0에서 그 경로는 거절되었습니다.",
                 "긴 작업은 이 컴퓨터의 백그라운드 작업으로 돌고, 진행은 SSE로 전달합니다.",
             ],
@@ -117,9 +122,9 @@ def register_routes(app: FastAPI) -> None:
         return report
 
     @app.get("/api/fs/list")
-    def fs_list(request: Request, path: str | None = None):
+    def fs_list(request: Request, path: str | None = None, kind: str = "mcpr"):
         del request
-        return list_directory(path)
+        return list_directory(path, file_kind=kind)
 
     @app.get("/api/projects")
     def list_projects(request: Request):
@@ -251,6 +256,14 @@ def register_routes(app: FastAPI) -> None:
                 raise UserFacingError("source_path 가 필요합니다.")
             _resolve_mcpr(source)
             payload.setdefault("replay_id", new_id())
+        elif body.type == "video_import":
+            source = payload.get("source_path")
+            if not isinstance(source, str):
+                raise UserFacingError("source_path 가 필요합니다.")
+            resolve_mp4(source)
+            payload.setdefault("video_id", new_id())
+        elif body.type == "ffmpeg_extract_frames":
+            sampling_settings(payload)
         elif body.type not in JOBS:
             lookup_job(body.type)
         return _enqueue(request, project_id, body.type, payload)

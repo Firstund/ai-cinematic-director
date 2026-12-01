@@ -91,6 +91,11 @@ class JobContext:
         )
         self._publish_status()
 
+    def report(self, current: int, total: int, detail: str) -> None:
+        """Progress inside a long step, such as one frame at a time."""
+        self.db.job_set_progress(self.job_id, self.step_name, current, total, detail=detail)
+        self._publish_status()
+
 
 class JobRunner:
     def __init__(self, db: Database, hub: EventHub):

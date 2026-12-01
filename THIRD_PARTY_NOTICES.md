@@ -21,6 +21,8 @@ The extractor classpath in `extractor/dist/libs` also contains, unmodified:
 
 A Temurin 17 JDK is downloaded on first extract when Java 17+ is not already installed. It is not committed. Temurin is GPL-2.0 with the Classpath Exception. https://adoptium.net/
 
+FFmpeg and FFprobe are separate programs. They are not linked into this app and they are not committed. If they are not already installed, the app downloads an LGPL static build from [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds) (BtbN autobuilds; no GPL-only libraries) into `tools/ffmpeg`. The rolling file is `ffmpeg-n8.1-latest-win64-lgpl-8.1.zip`. The fallback pin is the 2026-07-31 autobuild `ffmpeg-n7.1.5-12-g1fdbca85aa-win64-lgpl-7.1.zip`. FFmpeg itself is LGPL-2.1 or later for that build. This program does not modify FFmpeg.
+
 ## Python
 
 | Package | Version | License |

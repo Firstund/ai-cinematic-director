@@ -155,6 +155,77 @@ def main(argv: list[str] | None = None) -> int:
     directing_export.add_argument("--replay", default=None)
     directing_export.set_defaults(func=_directing_export)
 
+    videos = sub.add_parser("videos", help="분석 영상 복사본")
+    videos_sub = videos.add_subparsers(dest="videos_cmd", required=True)
+    videos_list = videos_sub.add_parser("list")
+    videos_list.add_argument("project_id")
+    videos_list.set_defaults(func=_videos_list)
+    videos_import = videos_sub.add_parser("import")
+    videos_import.add_argument("project_id")
+    videos_import.add_argument("--file", required=True, dest="source_path")
+    videos_import.add_argument("--replay", default=None)
+    videos_import.add_argument("--wait", action="store_true")
+    videos_import.add_argument("--timeout", type=float, default=None)
+    videos_import.set_defaults(func=_videos_import)
+    videos_probe = videos_sub.add_parser("probe")
+    videos_probe.add_argument("project_id")
+    videos_probe.add_argument("--video", required=True)
+    videos_probe.set_defaults(func=_videos_probe)
+
+    frames = sub.add_parser("frames", help="분석 프레임")
+    frames_sub = frames.add_subparsers(dest="frames_cmd", required=True)
+    frames_extract = frames_sub.add_parser("extract")
+    frames_extract.add_argument("project_id")
+    frames_extract.add_argument("--video", default=None)
+    frames_extract.add_argument("--interval-ms", type=int, default=None)
+    frames_extract.add_argument("--fps", type=float, default=None)
+    frames_extract.add_argument("--max-width", type=int, default=None)
+    frames_extract.add_argument("--max-height", type=int, default=None)
+    frames_extract.add_argument("--frames-per-chunk", type=int, default=None)
+    frames_extract.add_argument("--wait", action="store_true")
+    frames_extract.add_argument("--timeout", type=float, default=None)
+    frames_extract.set_defaults(func=_frames_extract)
+    frames_manifest = frames_sub.add_parser("manifest")
+    frames_manifest.add_argument("project_id")
+    frames_manifest.add_argument("--video", required=True)
+    frames_manifest.set_defaults(func=_frames_manifest)
+
+    sync = sub.add_parser("sync", help="같은 시각의 영상과 게임 데이터")
+    sync_sub = sync.add_subparsers(dest="sync_cmd", required=True)
+    sync_show = sync_sub.add_parser("show")
+    sync_show.add_argument("project_id")
+    sync_show.add_argument("--video", default=None)
+    sync_show.add_argument("--replay", default=None)
+    sync_show.add_argument("--video-ms", type=float, default=None)
+    sync_show.add_argument("--replay-ms", type=float, default=None)
+    sync_show.add_argument("--window-ms", type=int, default=1500)
+    sync_show.set_defaults(func=_sync_show)
+    sync_set = sync_sub.add_parser("set", help="시작 차이와 배속을 직접 저장합니다.")
+    sync_set.add_argument("project_id")
+    sync_set.add_argument("--video", required=True)
+    sync_set.add_argument("--offset-ms", type=float, required=True)
+    sync_set.add_argument("--speed", type=float, required=True)
+    sync_set.add_argument("--replay", default=None)
+    sync_set.set_defaults(func=_sync_set)
+    sync_mark = sync_sub.add_parser("mark", help="화면 한 순간을 리플레이 시각에 맞춥니다. 배속은 1입니다.")
+    sync_mark.add_argument("project_id")
+    sync_mark.add_argument("--video", required=True)
+    sync_mark.add_argument("--video-ms", type=float, required=True)
+    sync_mark.add_argument("--replay-ms", type=float, required=True)
+    sync_mark.set_defaults(func=_sync_mark)
+    sync_align = sync_sub.add_parser("align", help="두 점으로 시작 차이와 배속을 맞춥니다.")
+    sync_align.add_argument("project_id")
+    sync_align.add_argument("--video", required=True)
+    sync_align.add_argument("--video-a", type=float, required=True)
+    sync_align.add_argument("--replay-a", type=float, required=True)
+    sync_align.add_argument("--video-b", type=float, required=True)
+    sync_align.add_argument("--replay-b", type=float, required=True)
+    sync_align.set_defaults(func=_sync_align)
+    sync_reset = sync_sub.add_parser("reset")
+    sync_reset.add_argument("project_id")
+    sync_reset.add_argument("--video", required=True)
+    sync_reset.set_defaults(func=_sync_reset)
+
     args = parser.parse_args(argv)
     try:
         return args.func(args)
@@ -439,6 +510,153 @@ def _timeline_delete(args: argparse.Namespace) -> int:
 def _timeline_split(args: argparse.Namespace) -> int:
     payload = _request(args, "POST", f"/api/timeline/sections/{args.section_id}/split", {"at_ms": args.at_ms})
     return _emit(args, payload, ["구간을 나눴습니다."])
+
+
+def _videos_list(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/videos")
+    lines = []
+    for item in payload:
+        probe = item.get("probe") or {}
+        lines.append(
+            f"{item['id']}  {probe.get('width')}x{probe.get('height')}  "
+            f"{probe.get('durationMs')}ms  {item.get('originalFilename')}"
+        )
+    return _emit(args, payload, lines or ["가져온 분석 영상이 없습니다."])
+
+
+def _videos_import(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {"source_path": args.source_path}
+    if args.replay:
+        body["replay_id"] = args.replay
+    payload = _request(args, "POST", f"/api/projects/{args.project_id}/videos", body)
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"영상 가져오기를 시작했습니다. {payload['id']}"])
+
+
+def _videos_probe(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/videos/{args.video}")
+    probe = payload.get("probe") or {}
+    lines = [
+        f"파일: {payload.get('originalFilename')}",
+        f"길이: {probe.get('durationMs')}밀리초",
+        f"초당 프레임: {probe.get('fps')}",
+        f"해상도: {probe.get('width')}x{probe.get('height')}",
+        f"코덱: {probe.get('codec')}",
+    ]
+    return _emit(args, payload, lines)
+
+
+def _frames_extract(args: argparse.Namespace) -> int:
+    if not args.video:
+        videos = _request(args, "GET", f"/api/projects/{args.project_id}/videos")
+        if len(videos) != 1:
+            raise CliError("영상이 하나가 아닙니다. --video 로 지정해 주세요.")
+        video_id = videos[0]["id"]
+    else:
+        video_id = args.video
+    body: dict[str, Any] = {}
+    if args.interval_ms is not None:
+        body["interval_ms"] = args.interval_ms
+    if args.fps is not None:
+        body["fps"] = args.fps
+    if args.max_width is not None:
+        body["max_width"] = args.max_width
+    if args.max_height is not None:
+        body["max_height"] = args.max_height
+    if args.frames_per_chunk is not None:
+        body["frames_per_chunk"] = args.frames_per_chunk
+    payload = _request(args, "POST", f"/api/projects/{args.project_id}/videos/{video_id}/frames", body)
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"프레임 뽑기를 시작했습니다. {payload['id']}"])
+
+
+def _frames_manifest(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/videos/{args.video}/frames")
+    lines = [
+        f"프레임 {payload.get('frameCount')}장, 묶음 {len(payload.get('chunks') or [])}개, "
+        f"완료={payload.get('complete')}"
+    ]
+    return _emit(args, payload, lines)
+
+
+def _sync_query(args: argparse.Namespace) -> str:
+    from urllib.parse import urlencode
+
+    pairs = []
+    if args.video:
+        pairs.append(("video_id", args.video))
+    if getattr(args, "replay", None):
+        pairs.append(("replay_id", args.replay))
+    if args.video_ms is not None:
+        pairs.append(("video_time_ms", args.video_ms))
+    if args.replay_ms is not None:
+        pairs.append(("replay_time_ms", args.replay_ms))
+    if args.window_ms is not None:
+        pairs.append(("window_ms", args.window_ms))
+    encoded = urlencode(pairs)
+    return ("?" + encoded) if encoded else ""
+
+
+def _sync_show(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/sync{_sync_query(args)}")
+    lead = payload.get("lead") or {}
+    position = payload.get("position") or {}
+    lines = [
+        f"영상 {payload.get('videoTimeMs')}ms → 리플레이 {payload.get('replayTimeMs')}ms",
+        f"리드: {lead.get('name') or lead.get('uuid') or '없음'}",
+    ]
+    if position:
+        lines.append(
+            f"위치 t={position.get('t')} x={position.get('x')} y={position.get('y')} z={position.get('z')}"
+        )
+    else:
+        lines.append(payload.get("positionNote") or "위치 없음")
+    section = payload.get("section")
+    if section:
+        lines.append(f"구간: {section.get('label')} {section.get('startMs')}–{section.get('endMs')}ms")
+    lines.append(f"주변 사건 {len(payload.get('events') or [])}개")
+    return _emit(args, payload, lines)
+
+
+def _sync_put(args: argparse.Namespace, body: dict[str, Any]) -> int:
+    payload = _request(args, "PUT", f"/api/projects/{args.project_id}/videos/{args.video}/mapping", body)
+    return _emit(
+        args,
+        payload,
+        [f"저장했습니다. 시작 차이 {payload.get('offsetMs')}ms, 배속 {payload.get('speed')}, 방법 {payload.get('method')}"],
+    )
+
+
+def _sync_set(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {"offset_ms": args.offset_ms, "speed": args.speed}
+    if args.replay:
+        body["replay_id"] = args.replay
+    return _sync_put(args, body)
+
+
+def _sync_mark(args: argparse.Namespace) -> int:
+    return _sync_put(
+        args,
+        {"points": [{"video_ms": args.video_ms, "replay_ms": args.replay_ms}], "speed": 1},
+    )
+
+
+def _sync_align(args: argparse.Namespace) -> int:
+    return _sync_put(
+        args,
+        {
+            "points": [
+                {"video_ms": args.video_a, "replay_ms": args.replay_a},
+                {"video_ms": args.video_b, "replay_ms": args.replay_b},
+            ]
+        },
+    )
+
+
+def _sync_reset(args: argparse.Namespace) -> int:
+    return _sync_put(args, {"reset": True})
 
 
 def _directing_export(args: argparse.Namespace) -> int:

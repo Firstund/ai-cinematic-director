@@ -4,6 +4,7 @@ import { FileBrowser } from "../components/FileBrowser";
 import { JobPanel } from "../components/JobPanel";
 import { PlayersPanel } from "../components/PlayersPanel";
 import { TimelinePanel } from "../components/TimelinePanel";
+import { VideoSyncPanel } from "../components/VideoSyncPanel";
 import type { Job, Project, Replay } from "../types";
 
 const META_LABELS: Record<string, string> = {
@@ -189,6 +190,18 @@ export function ProjectPage({ projectId }: { projectId: string }) {
         </div>
       ) : null}
 
+      <VideoSyncPanel
+        projectId={projectId}
+        replayId={selectedReplay}
+        refreshKey={`${boardKey}`}
+        onJob={(jobId) => {
+          setSelectedJob(jobId);
+          reload()
+            .then(() => setSelectedJob(jobId))
+            .catch((exc: unknown) => setError(messageOf(exc)));
+        }}
+      />
+
       {selectedReplay ? (
         <>
           <PlayersPanel
@@ -350,6 +363,8 @@ function ReplayCard({ replay }: { replay: Replay }) {
 const JOB_LABEL: Record<string, string> = {
   replay_import: "가져오기",
   replaystudio_extract: "추출",
+  video_import: "영상",
+  ffmpeg_extract_frames: "프레임",
   demo: "데모",
 };
 
