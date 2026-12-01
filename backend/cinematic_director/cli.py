@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     load_env_file(repo_root() / ".env")
     parser = argparse.ArgumentParser(
         prog="cinematic",
-        description="AI 시네마틱 디렉터 Phase 1. 서버가 켜져 있어야 합니다.",
+        description="AI 시네마틱 디렉터 Phase 2. 서버가 켜져 있어야 합니다.",
     )
     parser.add_argument("--api", default=None, help="서버 주소. 기본은 http://127.0.0.1:8765")
     parser.add_argument("--json", action="store_true", help="응답 JSON만 출력합니다.")
@@ -104,6 +104,56 @@ def main(argv: list[str] | None = None) -> int:
     jobs_demo.add_argument("--timeout", type=float, default=None)
     jobs_demo.add_argument("--step-delay-ms", type=int, default=0)
     jobs_demo.set_defaults(func=_jobs_demo)
+
+    extract = sub.add_parser("extract", help="복사본에서 플레이어와 사건을 추출합니다.")
+    extract.add_argument("project_id")
+    extract.add_argument("--replay", default=None)
+    extract.add_argument("--wait", action="store_true")
+    extract.add_argument("--timeout", type=float, default=None)
+    extract.add_argument("--ignore-cache", action="store_true")
+    extract.set_defaults(func=_extract)
+
+    players = sub.add_parser("players", help="추출된 플레이어 목록")
+    players.add_argument("project_id")
+    players.add_argument("--replay", default=None)
+    players.set_defaults(func=_players)
+
+    timeline = sub.add_parser("timeline", help="구간과 리드 플레이어")
+    timeline_sub = timeline.add_subparsers(dest="timeline_cmd", required=True)
+    timeline_list = timeline_sub.add_parser("list")
+    timeline_list.add_argument("project_id")
+    timeline_list.add_argument("--replay", default=None)
+    timeline_list.set_defaults(func=_timeline_list)
+    timeline_add = timeline_sub.add_parser("add")
+    timeline_add.add_argument("project_id")
+    timeline_add.add_argument("--replay", required=True)
+    timeline_add.add_argument("--start-ms", type=int, required=True)
+    timeline_add.add_argument("--end-ms", type=int, required=True)
+    timeline_add.add_argument("--label", default=None)
+    timeline_add.add_argument("--lead", default=None)
+    timeline_add.set_defaults(func=_timeline_add)
+    timeline_update = timeline_sub.add_parser("update")
+    timeline_update.add_argument("section_id")
+    timeline_update.add_argument("--start-ms", type=int, default=None)
+    timeline_update.add_argument("--end-ms", type=int, default=None)
+    timeline_update.add_argument("--label", default=None)
+    timeline_update.add_argument("--lead", default=None)
+    timeline_update.add_argument("--clear-lead", action="store_true")
+    timeline_update.set_defaults(func=_timeline_update)
+    timeline_delete = timeline_sub.add_parser("delete")
+    timeline_delete.add_argument("section_id")
+    timeline_delete.set_defaults(func=_timeline_delete)
+    timeline_split = timeline_sub.add_parser("split")
+    timeline_split.add_argument("section_id")
+    timeline_split.add_argument("--at-ms", type=int, default=None)
+    timeline_split.set_defaults(func=_timeline_split)
+
+    directing = sub.add_parser("directing", help="촬영 구간 JSON. ReplayMod 형식이 아닙니다.")
+    directing_sub = directing.add_subparsers(dest="directing_cmd", required=True)
+    directing_export = directing_sub.add_parser("export")
+    directing_export.add_argument("project_id")
+    directing_export.add_argument("--replay", default=None)
+    directing_export.set_defaults(func=_directing_export)
 
     args = parser.parse_args(argv)
     try:
@@ -298,6 +348,107 @@ def _jobs_demo(args: argparse.Namespace) -> int:
 
 def _jobs_wait(args: argparse.Namespace) -> int:
     return _wait(args, args.job_id)
+
+
+def _replay_query(replay_id: str | None) -> str:
+    if not replay_id:
+        return ""
+    return "?replay_id=" + replay_id
+
+
+def _extract(args: argparse.Namespace) -> int:
+    payload: dict[str, Any] = {}
+    if args.replay:
+        payload["replay_id"] = args.replay
+    if args.ignore_cache:
+        payload["ignore_cache"] = True
+    job = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/jobs",
+        {"type": "replaystudio_extract", "payload": payload},
+    )
+    if args.wait:
+        return _wait(args, job["id"])
+    return _emit(args, job, [f"추출 작업을 시작했습니다. {job['id']}"])
+
+
+def _players(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/players{_replay_query(args.replay)}")
+    lines = []
+    for player in payload.get("players") or []:
+        name = player.get("name") or "(이름 없음)"
+        role = "녹화" if player.get("role") == "recorder" else "다른 플레이어"
+        lines.append(f"{name}  {role}  uuid={player.get('uuid')}  entity={player.get('entityId')}")
+        spans = player.get("positionSpans") or []
+        if spans:
+            rendered = ", ".join(f"{item['startMs']}–{item['endMs']}ms" for item in spans)
+            lines.append(f"  위치 기록: {rendered}")
+        else:
+            lines.append("  재생 중 위치 기록 없음")
+    return _emit(args, payload, lines or ["플레이어가 없습니다."])
+
+
+def _timeline_list(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/timeline{_replay_query(args.replay)}")
+    lines = [payload.get("note") or ""]
+    for section in payload.get("sections") or []:
+        lead = section.get("lead") or {}
+        lines.append(
+            f"{section['id']}  {section['startMs']}–{section['endMs']}ms  {section['label']}  "
+            f"lead={lead.get('name') or section.get('leadPlayerUuid')}  {section.get('leadCoverage')}"
+        )
+    return _emit(args, payload, lines or ["구간이 없습니다."])
+
+
+def _timeline_add(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/timeline/sections",
+        {
+            "replay_id": args.replay,
+            "start_ms": args.start_ms,
+            "end_ms": args.end_ms,
+            "label": args.label,
+            "lead_player_uuid": args.lead,
+        },
+    )
+    return _emit(args, payload, ["구간을 추가했습니다."])
+
+
+def _timeline_update(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {"clear_lead": bool(args.clear_lead)}
+    if args.start_ms is not None:
+        body["start_ms"] = args.start_ms
+    if args.end_ms is not None:
+        body["end_ms"] = args.end_ms
+    if args.label is not None:
+        body["label"] = args.label
+    if args.lead is not None:
+        body["lead_player_uuid"] = args.lead
+    payload = _request(args, "PATCH", f"/api/timeline/sections/{args.section_id}", body)
+    return _emit(args, payload, ["구간을 고쳤습니다."])
+
+
+def _timeline_delete(args: argparse.Namespace) -> int:
+    payload = _request(args, "DELETE", f"/api/timeline/sections/{args.section_id}")
+    return _emit(args, payload, ["구간을 지웠습니다."])
+
+
+def _timeline_split(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", f"/api/timeline/sections/{args.section_id}/split", {"at_ms": args.at_ms})
+    return _emit(args, payload, ["구간을 나눴습니다."])
+
+
+def _directing_export(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/timeline{_replay_query(args.replay)}")
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+    print(payload.get("note"))
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
 
 
 def _wait(args: argparse.Namespace, job_id: str) -> int:

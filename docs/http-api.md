@@ -1,4 +1,4 @@
-# Phase 1 HTTP API
+# Phase 2 HTTP API
 
 로컬 서버 기본 주소는 `http://127.0.0.1:8765` 입니다. 인증은 없습니다. 이 주소는 루프백만 엽니다. 다른 PC에서 열지 않습니다.
 
@@ -30,14 +30,17 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 | --- | --- |
 | `demo` | 준비 → 중간 저장 → 마무리. 파일을 건드리지 않습니다. `payload.step_delay_ms` 로 단계 사이 대기(밀리초, 0~10000, 기본 400)를 바꿉니다. |
 | `replay_import` | 원본 `.mcpr` 을 읽기 전용으로 복사하고, 복사본이 ZIP인지와 `metaData.json` 만 확인합니다. |
+| `replaystudio_extract` | 프로젝트 복사본만 ReplayStudio로 읽어 플레이어, 위치, 확인된 사건을 JSON으로 저장합니다. 같은 sha256이면 저장된 결과를 씁니다. `payload.replay_id` 로 복사본을 고릅니다. 복사본이 하나뿐이면 생략할 수 있습니다. `payload.ignore_cache: true` 면 패킷을 다시 읽습니다. |
 
 `replay_import` 단계: `stat_source`, `copy_and_hash`, `validate_zip`, `save_record`.
+
+`replaystudio_extract` 단계: `resolve_copy`, `run_extract`, `save_index`. 원본 경로는 명령에 넣지 않습니다. 추출 JSON 설명은 [extraction-format.md](extraction-format.md)에 있습니다.
 
 원본은 `rb` 로만 엽니다. 복사본은 `data/projects/<프로젝트>/replays/<replay_id>.mcpr` 입니다. 실패하면 만들다 만 복사본만 지웁니다.
 
 ### 예약만 된 작업
 
-`ffmpeg_extract_frames`, `replaystudio_extract`, `qwen_analyze_frames` 를 요청하면 HTTP 400, `code` 는 `not_in_this_phase` 입니다. 이 이름들은 다음 단계에서 `backend/cinematic_director/jobs/registry.py` 의 `JOBS` 에 구현을 넣으면 켜집니다. 그 파일 맨 위 주석에 넣는 방법이 있습니다.
+`ffmpeg_extract_frames`, `qwen_analyze_frames` 를 요청하면 HTTP 400, `code` 는 `not_in_this_phase` 입니다. 이 이름들은 다음 단계에서 `backend/cinematic_director/jobs/registry.py` 의 `JOBS` 에 구현을 넣으면 켜집니다. 그 파일 맨 위 주석에 넣는 방법이 있습니다.
 
 규칙을 지키려면, 가져오기가 끝난 뒤에는 프로젝트 폴더의 복사본만 읽고 원본 `.mcpr` 은 열지 않는 것이 맞습니다. ReplayMod 패킷 구조나 LM Studio 필드를 새로 가정하지 않습니다.
 
@@ -51,7 +54,7 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 
 ### 서버
 
-- `GET /api/health` → `{"ok": true, "version": "0.1.0", "phase": 1}`
+- `GET /api/health` → `{"ok": true, "version": "0.2.0", "phase": 2}`
 - `GET /api/capabilities` → 실행 가능한 작업과 예약된 작업
 
 ### 설정과 LM Studio
@@ -121,11 +124,36 @@ cinematic replays list <project_id>
 
 CLI: `jobs list|get|logs|resume|retry|cancel|wait|demo`
 
+### 플레이어, 추출, 촬영 구간
+
+촬영 구간 JSON의 `format`은 `ai-cinematic-director.directing`입니다. ReplayMod `timelines.json`이 아닙니다. `notReplayModFormat`은 true입니다.
+
+- `POST /api/projects/{id}/jobs` body `{"type": "replaystudio_extract", "payload": {"replay_id": "<가져오기 id>"}}`
+- `GET /api/projects/{id}/players?replay_id=`
+- `GET /api/projects/{id}/timeline?replay_id=` 플레이어, t=0 설명, 구간, 리드, 구간별 선택 가능 여부
+- `POST /api/projects/{id}/timeline/sections` body `{"replay_id", "start_ms", "end_ms", "label", "lead_player_uuid"}`. 리드를 생략하면, 그 구간에 위치가 있는 경우 녹화한 사람을 넣습니다. 위치가 없는 플레이어를 지정하면 400, `code`는 `no_position`입니다. 일부만 있으면 200이고 `leadWarning`이 있습니다.
+- `PATCH /api/timeline/sections/{section_id}` body `{"start_ms", "end_ms", "label", "lead_player_uuid", "clear_lead"}`
+- `DELETE /api/timeline/sections/{section_id}`
+- `POST /api/timeline/sections/{section_id}/split` body `{"at_ms": null}` 이면 반으로 나눕니다.
+
+CLI:
+
+```text
+cinematic extract <project_id> --replay <replay_id> --wait
+cinematic players <project_id>
+cinematic timeline list <project_id>
+cinematic timeline add <project_id> --replay <replay_id> --start-ms 500 --end-ms 1500 --lead <uuid>
+cinematic timeline update <section_id> --label 가까운 길
+cinematic timeline split <section_id>
+cinematic directing export <project_id> --json
+```
+
 ## 데이터 위치
 
 기본 데이터 폴더는 저장소의 `data/` 입니다. `CINEMATIC_DATA_DIR` 로 바꿀 수 있습니다.
 
-- `data/app.sqlite` 프로젝트, 리플레이 기록, 작업, 체크포인트, 로그, LM Studio 설정
+- `data/app.sqlite` 프로젝트, 리플레이 기록, 작업, 체크포인트, 로그, LM Studio 설정, 추출 요약, 촬영 구간
 - `data/projects/<id>/replays/<replay_id>.mcpr` 복사본
+- `data/projects/<id>/extractions/<sha256>-<추출기버전>/` 추출 JSON. 원본 `.mcpr` 은 여기 없습니다.
 
 SQLite 파일과 복사본은 git에 넣지 않습니다.

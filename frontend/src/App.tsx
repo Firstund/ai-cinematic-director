@@ -28,7 +28,7 @@ export function App() {
           <span className="brand-mark" aria-hidden="true" />
           AI 시네마틱 디렉터
         </a>
-        <span className="phase-pill">Phase 1</span>
+        <span className="phase-pill">Phase 2</span>
       </header>
       <LmStudioPanel />
       <main>{route.name === "home" ? <HomePage /> : <ProjectPage projectId={route.id} />}</main>

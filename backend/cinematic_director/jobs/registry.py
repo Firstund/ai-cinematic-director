@@ -11,7 +11,7 @@ How to add a later-phase job
 4. Do not invent ReplayMod packet layouts or LM Studio fields. Comment the
    Phase 0 note or the official doc next to any new parser.
 
-Phase 1 ships two jobs: ``demo`` and ``replay_import``.
+Phase 2 runs ``demo``, ``replay_import``, and ``replaystudio_extract``.
 The names below are reserved so a client cannot pretend those steps ran.
 """
 
@@ -19,11 +19,13 @@ from __future__ import annotations
 
 from cinematic_director.errors import UserFacingError
 from cinematic_director.jobs.demo import DemoJob
+from cinematic_director.jobs.replay_extract import ReplayExtractJob
 from cinematic_director.jobs.replay_import import ReplayImportJob
 
 JOBS: dict[str, object] = {
     "demo": DemoJob(),
     "replay_import": ReplayImportJob(),
+    "replaystudio_extract": ReplayExtractJob(),
 }
 
 # Not callable. Descriptions are for the UI and for Codex, not a claim that
@@ -35,14 +37,6 @@ PLANNED_JOBS = [
         "summary": (
             "분석용 프레임을 뽑는 단계입니다. Phase 0에서 MP4를 LM Studio에 직접 넣는 경로는 "
             "모두 거절되었습니다. 이 Phase에서는 실행하지 않습니다."
-        ),
-    },
-    {
-        "type": "replaystudio_extract",
-        "label": "ReplayStudio 추출",
-        "summary": (
-            "ReplayStudio Java CLI로 엔티티와 사건을 뽑는 단계입니다. Phase 0에서 1.21.1 리플레이를 "
-            "읽는 것까지 확인했습니다. 이 Phase에서는 CLI를 호출하지 않습니다."
         ),
     },
     {

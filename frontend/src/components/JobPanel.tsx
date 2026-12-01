@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { api, subscribeJob } from "../api";
 import type { Job, JobLog } from "../types";
 
+const JOB_LABEL: Record<string, string> = {
+  replay_import: "리플레이 가져오기",
+  replaystudio_extract: "리플레이 추출",
+  demo: "데모 작업",
+};
+
 const STATUS_LABEL: Record<string, string> = {
   queued: "대기",
   running: "진행 중",
@@ -82,7 +88,7 @@ export function JobPanel({ jobId, onActivity }: { jobId: string; onActivity: () 
     <article className="job">
       <header className="job-head">
         <div>
-          <p className="eyebrow">{job.type === "replay_import" ? "리플레이 가져오기" : "데모 작업"}</p>
+          <p className="eyebrow">{JOB_LABEL[job.type] || job.type}</p>
           <h3>
             <span className={`status status-${job.status}`}>{STATUS_LABEL[job.status] || job.status}</span>
           </h3>
@@ -108,6 +114,7 @@ export function JobPanel({ jobId, onActivity }: { jobId: string; onActivity: () 
       <div className="bar" aria-hidden="true">
         <span style={{ width: `${Math.round(ratio * 100)}%` }} />
       </div>
+      {job.progress_detail ? <p className="muted small">{job.progress_detail}</p> : null}
       <ol className="steps">
         {job.steps.map((step) => {
           const state = done.has(step.name) ? "done" : job.current_step === step.name ? "now" : "wait";
