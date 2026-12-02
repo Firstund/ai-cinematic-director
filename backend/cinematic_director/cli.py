@@ -162,9 +162,11 @@ def main(argv: list[str] | None = None) -> int:
     timeline_restore.add_argument("--version", type=int, default=None)
     timeline_restore.set_defaults(func=_timeline_restore)
 
-    segment = sub.add_parser("segment", help="추출 데이터로 사건 구간을 나눕니다. 잠긴 구간은 유지합니다.")
+    segment = sub.add_parser("segment", help="게임 기록과 화면 변화로 사건 구간을 나눕니다. 잠긴 구간은 유지합니다.")
     segment.add_argument("project_id")
     segment.add_argument("--replay", required=True)
+    segment.add_argument("--wait", action="store_true")
+    segment.add_argument("--timeout", type=float, default=None)
     segment.set_defaults(func=_segment)
 
     analyze = sub.add_parser("analyze", help="구간을 LM Studio로 분석합니다. MP4는 보내지 않습니다.")
@@ -811,14 +813,12 @@ def _segment(args: argparse.Namespace) -> int:
     payload = _request(
         args,
         "POST",
-        f"/api/projects/{args.project_id}/timeline/segment",
+        f"/api/projects/{args.project_id}/timeline/segment-job",
         {"replay_id": args.replay},
     )
-    lines = [
-        f"{item['label']}  {item['startMs']}–{item['endMs']}ms  {item.get('kind') or ''}  {'잠김' if item.get('locked') else '자동'}"
-        for item in payload.get("sections") or []
-    ]
-    return _emit(args, payload, lines or ["구간이 없습니다."])
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"구간 나누기를 시작했습니다. {payload['id']}"])
 
 
 def _analyze(args: argparse.Namespace) -> int:

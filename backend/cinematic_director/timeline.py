@@ -326,6 +326,8 @@ def _present(row: dict[str, Any], players: list[dict[str, Any]], rows: list[dict
         "evidence": _evidence_items(row.get("evidence")),
         "leadWhy": _lead_why(row.get("evidence")),
         "leadAmbiguous": _lead_ambiguous(row.get("evidence")),
+        "fusionNotice": _fusion_notice(row.get("evidence")),
+        "boundaries": _boundaries(row.get("evidence")),
     }
 
 
@@ -423,3 +425,22 @@ def _lead_why(evidence: dict[str, Any] | None) -> list[str]:
 
 def _lead_ambiguous(evidence: dict[str, Any] | None) -> bool:
     return bool(isinstance(evidence, dict) and evidence.get("leadAmbiguous"))
+
+
+def _fusion_notice(evidence: dict[str, Any] | None) -> str | None:
+    if not isinstance(evidence, dict):
+        return None
+    note = evidence.get("fusionNotice")
+    return str(note) if isinstance(note, str) and note else None
+
+
+def _boundaries(evidence: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("boundaries"), list):
+        return []
+    kept = []
+    for item in evidence["boundaries"]:
+        if isinstance(item, dict):
+            kept.append(item)
+        if len(kept) >= 8:
+            break
+    return kept

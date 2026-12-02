@@ -396,6 +396,7 @@ const JOB_LABEL: Record<string, string> = {
   ffmpeg_extract_frames: "프레임",
   analysis_replay: "분석 렌더",
   qwen_analyze_frames: "AI 분석",
+  segment_fused: "구간 나누기",
   demo: "데모",
 };
 

@@ -50,6 +50,9 @@ def _ready(client, tmp_path, monkeypatch):
     cache.mkdir(parents=True)
     (cache / "chunks-abc.json").write_text("{}", encoding="utf-8")
     (cache / "v001.json").write_text("{}", encoding="utf-8")
+    segment_cache = workspace / "analysis" / "_segment_cache"
+    segment_cache.mkdir(parents=True)
+    (segment_cache / "last.json").write_text("{}", encoding="utf-8")
     db = client.app.state.db
     db.scene_analysis_insert(
         {
@@ -109,6 +112,7 @@ def test_reset_clears_sections_and_caches_but_not_replay_files(client, tmp_path,
     assert listed["proposals"] == []
     workspace = Path(project["workspace_dir"])
     assert not (workspace / "analysis" / locked["id"]).exists()
+    assert not (workspace / "analysis" / "_segment_cache").exists()
     snapshot = json.loads((workspace / "section-resets" / replay["id"] / "v001.json").read_text(encoding="utf-8"))
     assert any(item["label"] == "잠긴 구간" for item in snapshot["sections"])
     assert snapshot["analyses"][0]["document"]["summary_ko"] == "테스트 분석"

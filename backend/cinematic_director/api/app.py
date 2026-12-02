@@ -91,6 +91,15 @@ def _seed_settings(db: Database, cfg: Settings) -> None:
     stored_model = db.setting_get("lm_studio_model")
     if stored_model is None or stored_model.strip() in {"", PREVIOUS_DEFAULT_LM_MODEL}:
         db.setting_set("lm_studio_model", DEFAULT_LM_MODEL)
+    for key, value in (
+        ("segment_event_weight", "1"),
+        ("segment_visual_weight", "1"),
+        ("segment_min_ms", "3000"),
+        ("segment_tolerance_ms", "2000"),
+        ("segment_use_ai", "1"),
+    ):
+        if db.setting_get(key) is None:
+            db.setting_set(key, value)
 
 
 def _open_browser_later(cfg: Settings) -> None:

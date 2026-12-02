@@ -10,6 +10,11 @@ export type Settings = {
   lm_studio_base_url: string;
   api_key_mode: "default_placeholder" | "custom";
   lm_studio_model: string;
+  segment_event_weight?: number;
+  segment_visual_weight?: number;
+  segment_min_ms?: number;
+  segment_tolerance_ms?: number;
+  segment_use_ai?: boolean;
 };
 
 export type NativeModel = {
@@ -214,6 +219,8 @@ export type TimelineSection = {
   evidence: { ref?: string; t?: number; kind?: string; note?: string }[];
   leadWhy: string[];
   leadAmbiguous: boolean;
+  fusionNotice?: string | null;
+  boundaries?: { replay_ms: number; sources: string[]; score?: number; reason?: string; fallback?: string | null }[];
 };
 
 export type TimelineDocument = {

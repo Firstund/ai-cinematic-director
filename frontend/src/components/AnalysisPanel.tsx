@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
-import type { AnalysisBundle, BoundaryProposal, Job, SceneAnalysis, TimelineDocument } from "../types";
+import { api, getSettings } from "../api";
+import type { AnalysisBundle, BoundaryProposal, Job, SceneAnalysis, Settings, TimelineDocument } from "../types";
 
 const KIND_KO: Record<string, string> = {
   combat: "전투",
@@ -13,6 +13,12 @@ const KIND_KO: Record<string, string> = {
   interaction: "플레이어 상호작용",
   pickup: "아이템 획득",
   unknown: "불확실",
+};
+
+const SOURCE_KO: Record<string, string> = {
+  event: "기록",
+  visual: "화면",
+  ai: "AI 확인",
 };
 
 const ACTION_KO: Record<string, string> = {
@@ -40,6 +46,11 @@ export function AnalysisPanel({
   const [timeline, setTimeline] = useState<TimelineDocument | null>(null);
   const [bundle, setBundle] = useState<AnalysisBundle | null>(null);
   const [backupCount, setBackupCount] = useState(0);
+  const [eventWeight, setEventWeight] = useState("1");
+  const [visualWeight, setVisualWeight] = useState("1");
+  const [minSeconds, setMinSeconds] = useState("3");
+  const [toleranceSeconds, setToleranceSeconds] = useState("2");
+  const [useAi, setUseAi] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +71,15 @@ export function AnalysisPanel({
         `/api/projects/${projectId}/timeline/resets?replay_id=${encodeURIComponent(replayId)}`,
       );
       setBackupCount(resets.backups.length);
-      setSelected((current) => current ?? next.sections[0]?.id ?? null);
+      const settings = await getSettings();
+      if (settings.segment_event_weight != null) setEventWeight(String(settings.segment_event_weight));
+      if (settings.segment_visual_weight != null) setVisualWeight(String(settings.segment_visual_weight));
+      if (settings.segment_min_ms != null) setMinSeconds(String(settings.segment_min_ms / 1000));
+      if (settings.segment_tolerance_ms != null) setToleranceSeconds(String(settings.segment_tolerance_ms / 1000));
+      if (settings.segment_use_ai != null) setUseAi(settings.segment_use_ai);
+      setSelected((current) =>
+        next.sections.some((item) => item.id === current) ? current : (next.sections[0]?.id ?? null),
+      );
       setError(null);
     } catch (exc) {
       const message = exc instanceof Error ? exc.message : "분석을 읽지 못했습니다.";
@@ -132,17 +151,31 @@ export function AnalysisPanel({
     }
   }
 
+  async function saveSegmentSettings() {
+    const current = await getSettings();
+    await api<Settings>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({
+        lm_studio_base_url: current.lm_studio_base_url,
+        segment_event_weight: Number(eventWeight),
+        segment_visual_weight: Number(visualWeight),
+        segment_min_ms: Math.round(Number(minSeconds) * 1000),
+        segment_tolerance_ms: Math.round(Number(toleranceSeconds) * 1000),
+        segment_use_ai: useAi,
+      }),
+    });
+  }
+
   async function segment() {
     setBusy(true);
     setError(null);
     try {
-      const next = await api<TimelineDocument>(`/api/projects/${projectId}/timeline/segment`, {
+      await saveSegmentSettings();
+      const job = await api<Job>(`/api/projects/${projectId}/timeline/segment-job`, {
         method: "POST",
         body: JSON.stringify({ replay_id: replayId }),
       });
-      setTimeline(next);
-      onChanged();
-      await reload();
+      onJob(job.id);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "구간을 나누지 못했습니다.");
     } finally {
@@ -194,6 +227,10 @@ export function AnalysisPanel({
   }
 
   const section = timeline?.sections.find((item) => item.id === selected) ?? null;
+  const boundaryLines =
+    timeline?.sections.flatMap((item) =>
+      (item.boundaries ?? []).map((boundary) => ({ ...boundary, sectionLabel: item.label })),
+    ) ?? [];
   const analysis = bundle?.analyses.find((item) => item.sectionId === section?.id) ?? null;
   const proposals = (bundle?.proposals ?? []).filter((item) => item.sectionId === section?.id);
 
@@ -220,10 +257,44 @@ export function AnalysisPanel({
         </div>
       </div>
       <p className="lead">
-        규칙으로 먼저 나누고, 뽑힌 프레임과 그 시각의 게임 기록을 LM Studio에 보냅니다. 영상 파일 자체는 보내지 않습니다.
-        직접 고친 구간은 잠겨 있어서 다시 나눠도 덮어쓰지 않습니다. 모델이 제안한 경계는 적용을 눌러야 바뀝니다.
+        사건으로 나누기는 게임 기록과 화면 변화를 함께 보고, 애매한 경계만 모델에 확인합니다. 영상 파일 자체는 보내지 않습니다.
+        직접 고친 구간은 잠겨 있어서 다시 나눠도 덮어쓰지 않습니다. 장면 분석이 제안한 경계는 적용을 눌러야 바뀝니다.
       </p>
-      <p className="muted small">진행과 취소는 아래 작업 칸에 나옵니다. 같은 입력이면 저장된 분석을 다시 쓰지 않고 그대로 보여 줍니다.</p>
+      <p className="muted small">
+        구간 나누기는 게임 기록과 화면 변화를 같이 보고, 애매한 경계만 모델에 확인합니다. 진행과 취소는 아래 작업
+        칸에 있습니다. 영상이 길면 몇 분 걸릴 수 있습니다.
+      </p>
+      <details>
+        <summary>나누기 설정</summary>
+        <div className="row wrap">
+          <label>
+            기록 가중치
+            <input value={eventWeight} onChange={(event) => setEventWeight(event.target.value)} inputMode="decimal" />
+          </label>
+          <label>
+            화면 가중치
+            <input value={visualWeight} onChange={(event) => setVisualWeight(event.target.value)} inputMode="decimal" />
+          </label>
+          <label>
+            최소 길이 (초)
+            <input value={minSeconds} onChange={(event) => setMinSeconds(event.target.value)} inputMode="decimal" />
+          </label>
+          <label>
+            같은 경계로 볼 간격 (초)
+            <input value={toleranceSeconds} onChange={(event) => setToleranceSeconds(event.target.value)} inputMode="decimal" />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={useAi} onChange={(event) => setUseAi(event.target.checked)} />
+            애매한 경계는 AI가 확인
+          </label>
+          <button type="button" disabled={busy} onClick={() => saveSegmentSettings().catch((exc: unknown) => setError(exc instanceof Error ? exc.message : "저장하지 못했습니다."))}>
+            설정 저장
+          </button>
+        </div>
+      </details>
+      {timeline?.sections.find((item) => item.fusionNotice)?.fusionNotice ? (
+        <p className="banner warn">{timeline.sections.find((item) => item.fusionNotice)?.fusionNotice}</p>
+      ) : null}
       {error ? <p className="banner bad">{error}</p> : null}
       {timeline ? (
         <div className="row wrap">
@@ -239,6 +310,17 @@ export function AnalysisPanel({
             </button>
           ))}
         </div>
+      ) : null}
+      {boundaryLines.length ? (
+        <ul className="notes">
+          {boundaryLines.map((item) => (
+            <li key={`${item.sectionLabel}-${item.replay_ms}-${item.reason}`}>
+              {item.sectionLabel} 시작 {(item.replay_ms / 1000).toFixed(1)}초 ·{" "}
+              {item.sources.map((source) => SOURCE_KO[source] ?? source).join("+")} · {item.reason}
+              {item.fallback ? ` (${item.fallback})` : ""}
+            </li>
+          ))}
+        </ul>
       ) : null}
       {section ? (
         <SectionResult sectionLabel={section.label} locked={section.locked} analysis={analysis} proposals={proposals} busy={busy} onSeek={onSeek} onDecide={decide} />

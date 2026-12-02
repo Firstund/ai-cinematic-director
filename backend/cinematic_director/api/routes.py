@@ -45,6 +45,11 @@ class SettingsBody(BaseModel):
     lm_studio_base_url: str
     lm_studio_api_key: str | None = None
     lm_studio_model: str | None = None
+    segment_event_weight: float | None = None
+    segment_visual_weight: float | None = None
+    segment_min_ms: int | None = None
+    segment_tolerance_ms: int | None = None
+    segment_use_ai: bool | None = None
 
 
 class ReplayBody(BaseModel):
@@ -122,7 +127,12 @@ def register_routes(app: FastAPI) -> None:
         base_url = db.setting_get("lm_studio_base_url")
         stored_key = db.setting_get("lm_studio_api_key") or ""
         model = db.setting_get("lm_studio_model") or DEFAULT_LM_MODEL
-        return {"lm_studio_base_url": base_url, "api_key_mode": api_key_mode(stored_key), "lm_studio_model": model}
+        return {
+            "lm_studio_base_url": base_url,
+            "api_key_mode": api_key_mode(stored_key),
+            "lm_studio_model": model,
+            **_segment_settings(db),
+        }
 
     @app.put("/api/settings")
     def put_settings(body: SettingsBody, request: Request):
@@ -133,9 +143,15 @@ def register_routes(app: FastAPI) -> None:
             db.setting_set("lm_studio_api_key", body.lm_studio_api_key.strip())
         if body.lm_studio_model is not None:
             db.setting_set("lm_studio_model", _clean_model(body.lm_studio_model))
+        _save_segment_settings(db, body)
         stored_key = db.setting_get("lm_studio_api_key") or ""
         model = db.setting_get("lm_studio_model") or DEFAULT_LM_MODEL
-        return {"lm_studio_base_url": url, "api_key_mode": api_key_mode(stored_key), "lm_studio_model": model}
+        return {
+            "lm_studio_base_url": url,
+            "api_key_mode": api_key_mode(stored_key),
+            "lm_studio_model": model,
+            **_segment_settings(db),
+        }
 
     @app.get("/api/lmstudio/status")
     def lmstudio_status(request: Request):
@@ -289,6 +305,12 @@ def register_routes(app: FastAPI) -> None:
         _require_project(request, project_id)
         _require_replay(request, project_id, body.replay_id)
         return apply_rule_segments(request.app.state.db, project_id, body.replay_id)
+
+    @app.post("/api/projects/{project_id}/timeline/segment-job", status_code=202)
+    def segment_job(project_id: str, body: SegmentBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return _enqueue(request, project_id, "segment_fused", {"replay_id": body.replay_id})
 
     @app.get("/api/projects/{project_id}/timeline/resets")
     def timeline_resets(project_id: str, request: Request, replay_id: str):
@@ -499,6 +521,36 @@ def _require_project(request: Request, project_id: str) -> dict[str, Any]:
     if project is None:
         raise UserFacingError("프로젝트를 찾지 못했습니다.", status_code=404, code="not_found")
     return project
+
+
+def _segment_settings(db) -> dict[str, Any]:
+    from cinematic_director.segment_fuse import segment_settings_from_db
+
+    settings = segment_settings_from_db(db)
+    return {
+        "segment_event_weight": settings["event_weight"],
+        "segment_visual_weight": settings["visual_weight"],
+        "segment_min_ms": settings["min_ms"],
+        "segment_tolerance_ms": settings["tolerance_ms"],
+        "segment_use_ai": settings["use_ai"],
+    }
+
+
+def _save_segment_settings(db, body: SettingsBody) -> None:
+    if body.segment_event_weight is not None:
+        db.setting_set("segment_event_weight", str(_bounded(body.segment_event_weight, 0, 5)))
+    if body.segment_visual_weight is not None:
+        db.setting_set("segment_visual_weight", str(_bounded(body.segment_visual_weight, 0, 5)))
+    if body.segment_min_ms is not None:
+        db.setting_set("segment_min_ms", str(int(_bounded(body.segment_min_ms, 1000, 60000))))
+    if body.segment_tolerance_ms is not None:
+        db.setting_set("segment_tolerance_ms", str(int(_bounded(body.segment_tolerance_ms, 200, 10000))))
+    if body.segment_use_ai is not None:
+        db.setting_set("segment_use_ai", "1" if body.segment_use_ai else "0")
+
+
+def _bounded(value: float, low: float, high: float) -> float:
+    return min(high, max(low, float(value)))
 
 
 def _clean_model(value: str) -> str:

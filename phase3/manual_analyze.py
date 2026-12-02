@@ -28,6 +28,7 @@ from cinematic_director.analysis_schema import (  # noqa: E402
     response_format,
     validate_schema,
 )
+from cinematic_director.segment_fuse import BOUNDARY_SCHEMA  # noqa: E402
 from cinematic_director.config import DEFAULT_LM_MODEL, load_settings  # noqa: E402
 from cinematic_director.db import Database  # noqa: E402
 from cinematic_director.lm_client import LmClient, LmRequestError, check_model  # noqa: E402
@@ -50,6 +51,7 @@ def main() -> int:
     )
     parser.add_argument("--api-key", default=saved["api_key"])
     parser.add_argument("--frames-dir", default=None, help="f_000000.jpg 같은 JPEG가 있는 폴더. 없으면 작은 시험 이미지를 만듭니다.")
+    parser.add_argument("--boundary", action="store_true", help="장면 분석 대신, 이 시각이 장면 경계인지만 묻습니다.")
     parser.add_argument("--timeout", type=float, default=180.0)
     args = parser.parse_args()
 
@@ -71,8 +73,9 @@ def main() -> int:
             print(note)
 
     frames = _frames(Path(args.frames_dir) if args.frames_dir else None)
-    print(f"이미지 {len(frames)}장을 보냅니다. MP4는 보내지 않습니다.")
-    content = [{"type": "text", "text": _prompt(frames)}]
+    schema_name = BOUNDARY_SCHEMA if args.boundary else ANALYSIS_SCHEMA_NAME
+    print(f"이미지 {len(frames)}장을 보냅니다. MP4는 보내지 않습니다. 스키마: {schema_name}")
+    content = [{"type": "text", "text": _boundary_prompt(frames) if args.boundary else _prompt(frames)}]
     for path, replay_ms, video_ms in frames:
         content.append(
             {
@@ -86,15 +89,15 @@ def main() -> int:
     try:
         raw = client.complete(
             [{"role": "system", "content": SYSTEM_KO}, {"role": "user", "content": content}],
-            response_format=response_format(ANALYSIS_SCHEMA_NAME),
+            response_format=response_format(schema_name),
             temperature=0.2,
-            max_tokens=1200,
+            max_tokens=400 if args.boundary else 1200,
         )
     except LmRequestError as exc:
         print(exc.message)
         return 1
     parsed, error = parse_json_object(raw)
-    problems = [error] if parsed is None else validate_schema(ANALYSIS_SCHEMA_NAME, parsed)
+    problems = [error] if parsed is None else validate_schema(schema_name, parsed)
     problems = [item for item in problems if item]
     out_dir = ROOT / "phase3" / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -157,6 +160,15 @@ def _frames(folder: Path | None) -> list[tuple[Path, int, int]]:
         path.write_bytes(TINY_JPEG)
         paths.append((path, index * 500, index * 500))
     return paths
+
+
+def _boundary_prompt(frames: list[tuple[Path, int, int]]) -> str:
+    return (
+        "이것은 경계 판단 시험입니다. 이미지는 아주 작은 시험 그림일 수 있습니다. "
+        "없는 사건은 만들지 마세요. is_boundary, reason, label만 답하세요. "
+        "확신이 없으면 is_boundary는 false, label은 unknown입니다.\n"
+        f"프레임 수: {len(frames)}. 경계 후보는 500ms입니다."
+    )
 
 
 def _prompt(frames: list[tuple[Path, int, int]]) -> str:

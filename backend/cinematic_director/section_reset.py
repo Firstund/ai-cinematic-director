@@ -29,7 +29,7 @@ def reset_sections(db: Database, project_id: str, replay_id: str) -> dict[str, A
     proposals = db.proposal_list(project_id, replay_id)
     locked = sum(1 for row in sections if _is_locked(row))
     backup = _write_snapshot(workspace, replay_id, sections, analyses, proposals, locked)
-    _clear_live(db, workspace, project_id, replay_id, [row["id"] for row in sections])
+    _clear_live(db, workspace, project_id, replay_id, [row["id"] for row in sections], clear_segment_cache=True)
     ensure_default_section(db, project_id, replay_id, extraction["summary"])
     return {
         "backupVersion": backup["version"],
@@ -157,9 +157,14 @@ def _clear_live(
     project_id: str,
     replay_id: str,
     section_ids: list[str],
+    *,
+    clear_segment_cache: bool = False,
 ) -> None:
     for section_id in section_ids:
         _remove_analysis_cache(workspace, section_id)
+    if clear_segment_cache:
+        _remove_analysis_cache(workspace, "_boundary_cache")
+        _remove_analysis_cache(workspace, "_segment_cache")
     db.scene_analysis_delete_replay(project_id, replay_id)
     db.proposal_delete_replay(project_id, replay_id)
     db.section_delete_replay(project_id, replay_id)
