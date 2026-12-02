@@ -4,6 +4,7 @@ import { FileBrowser } from "../components/FileBrowser";
 import { JobPanel } from "../components/JobPanel";
 import { PlayersPanel } from "../components/PlayersPanel";
 import { TimelinePanel } from "../components/TimelinePanel";
+import { AnalysisPanel } from "../components/AnalysisPanel";
 import { AnalysisReplayPanel } from "../components/AnalysisReplayPanel";
 import { VideoSyncPanel } from "../components/VideoSyncPanel";
 import type { Job, Project, Replay } from "../types";
@@ -35,6 +36,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   const [selectedReplay, setSelectedReplay] = useState<string | null>(null);
   const [boardKey, setBoardKey] = useState(0);
+  const [seekTo, setSeekTo] = useState<{ videoMs: number; nonce: number } | null>(null);
 
   const reload = useCallback(async () => {
     const [nextProject, nextReplays, nextJobs] = await Promise.all([
@@ -207,6 +209,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
         projectId={projectId}
         replayId={selectedReplay}
         refreshKey={`${boardKey}`}
+        seekTo={seekTo}
         onJob={(jobId) => {
           setSelectedJob(jobId);
           reload()
@@ -240,6 +243,19 @@ export function ProjectPage({ projectId }: { projectId: string }) {
             }}
           />
           <TimelinePanel projectId={projectId} replayId={selectedReplay} refreshKey={`${boardKey}`} />
+          <AnalysisPanel
+            projectId={projectId}
+            replayId={selectedReplay}
+            refreshKey={`${boardKey}`}
+            onSeek={(videoMs) => setSeekTo({ videoMs, nonce: Date.now() })}
+            onChanged={() => setBoardKey((value) => value + 1)}
+            onJob={(jobId) => {
+              setSelectedJob(jobId);
+              reload()
+                .then(() => setSelectedJob(jobId))
+                .catch((exc: unknown) => setError(messageOf(exc)));
+            }}
+          />
         </>
       ) : null}
 
@@ -379,6 +395,7 @@ const JOB_LABEL: Record<string, string> = {
   video_import: "영상",
   ffmpeg_extract_frames: "프레임",
   analysis_replay: "분석 렌더",
+  qwen_analyze_frames: "AI 분석",
   demo: "데모",
 };
 

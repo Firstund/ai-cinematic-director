@@ -53,6 +53,7 @@ ReplayStudio 커밋 `a2e312635cd305d0dd57218b810c6088b59c18b0`. 엔티티 이름
 - `format`은 `ai-cinematic-director.directing`
 - `notReplayModFormat`은 true
 - `sections[]`는 시작·끝 밀리초, 이름, 리드 플레이어 UUID, `leadCoverage`(`full` / `partial` / `none`)
+- `kind`는 규칙이 정한 종류(`combat`, `chase`, `flee`, `encounter`, `build`, `explore`, `rest`, `unknown`)이거나 비어 있습니다. `source`는 `default`, `rule`, `user`입니다. `locked`가 참이면 다시 나눠도 그 구간을 바꾸지 않습니다. `evidence.items`는 추출 파일의 줄 번호나 위치 기록입니다. 없는 사건은 넣지 않습니다. `leadWhy`는 리드 점수의 이유입니다.
 - 기본 리드는 녹화한 사람입니다. 그 구간에 위치 샘플이 하나도 없으면 API가 리드 변경을 거절합니다 (`code: no_position`). 일부만 있으면 저장은 되고 `leadWarning`이 붙습니다.
 
 CLI:

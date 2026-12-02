@@ -10,11 +10,13 @@ export function VideoSyncPanel({
   replayId,
   refreshKey,
   onJob,
+  seekTo,
 }: {
   projectId: string;
   replayId: string | null;
   refreshKey: string;
   onJob: (jobId: string) => void;
+  seekTo?: { videoMs: number; nonce: number } | null;
 }) {
   const [videos, setVideos] = useState<AnalysisVideo[]>([]);
   const [videoId, setVideoId] = useState<string | null>(null);
@@ -68,6 +70,12 @@ export function VideoSyncPanel({
     }, 180);
     return () => window.clearTimeout(handle);
   }, [projectId, replayId, videoId, videoMs, mapVersion]);
+
+  useEffect(() => {
+    if (!seekTo) return;
+    setVideoMs(Math.round(seekTo.videoMs));
+    if (videoRef.current) videoRef.current.currentTime = seekTo.videoMs / 1000;
+  }, [seekTo]);
 
   useEffect(() => {
     if (!video?.mapping) return;

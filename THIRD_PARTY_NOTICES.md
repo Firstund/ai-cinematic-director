@@ -31,6 +31,11 @@ FFmpeg and FFprobe are separate programs. They are not linked into this app and 
 | starlette | 1.10.0 | BSD-3-Clause |
 | uvicorn | 0.55.0 | BSD-3-Clause |
 | httpx | 0.29.0 | BSD-3-Clause |
+| jsonschema | 4.23.0 | MIT |
+| referencing | 0.37.0 | MIT |
+| attrs | 26.1.0 | MIT |
+| rpds-py | 2026.9.1 | MIT |
+| jsonschema-specifications | 2025.9.1 | MIT |
 | httpcore | 1.0.9 | BSD-3-Clause |
 | h11 | 0.16.0 | MIT |
 | pydantic | 2.14.4 | MIT |

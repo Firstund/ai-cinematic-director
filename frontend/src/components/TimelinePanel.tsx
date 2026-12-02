@@ -91,7 +91,8 @@ export function TimelinePanel({
       </div>
       <p className="lead">
         구간마다 카메라를 따라갈 리드 플레이어를 고릅니다. 기본은 녹화한 사람입니다. 그 구간에 위치 기록이 없는
-        플레이어는 고를 수 없습니다.
+        플레이어는 고를 수 없습니다. 이름을 고치거나 시간을 바꾸면 그 구간은 잠겨서, 사건으로 다시 나눠도 덮어쓰지
+        않습니다.
       </p>
       {data ? <p className="muted small">{data.note}</p> : null}
       {error ? <p className="banner bad">{error}</p> : null}
@@ -133,7 +134,10 @@ export function TimelinePanel({
                 onClick={() => setSelected(item.id)}
               >
                 <strong>{item.label}</strong>
-                <span>{item.lead?.name || "리드 없음"}</span>
+                <span>
+                  {item.lead?.name || "리드 없음"}
+                  {item.locked ? " · 잠김" : ""}
+                </span>
               </button>
             ))}
           </div>
@@ -240,6 +244,20 @@ function SectionEditor({
           ))}
         </select>
       </label>
+      {section.kind ? (
+        <p className="muted small">
+          규칙 종류 {section.kind}
+          {section.confidence ? ` · ${section.confidence === "provisional" ? "잠정" : section.confidence}` : ""}
+          {section.locked ? " · 잠김" : " · 자동 나누기가 바꿀 수 있음"}
+        </p>
+      ) : null}
+      {section.leadWhy.length ? (
+        <ul className="notes">
+          {section.leadWhy.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      ) : null}
       {section.leadWarning ? <p className={`banner ${warningClass || "warn"}`}>{section.leadWarning}</p> : null}
       {section.overlaps ? <p className="banner warn">이 구간이 다른 구간과 겹칩니다. 나중 촬영 계획은 구간마다 따로 봅니다.</p> : null}
       <CoverageTrack section={section} player={player} />
@@ -250,6 +268,11 @@ function SectionEditor({
         <button type="button" className="danger" onClick={onDelete}>
           구간 삭제
         </button>
+        {section.locked ? (
+          <button type="button" onClick={() => onSave({ unlock: true })}>
+            잠금 해제
+          </button>
+        ) : null}
       </div>
     </form>
   );

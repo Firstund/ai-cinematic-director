@@ -4,7 +4,7 @@ import json
 def test_health_and_capabilities(client):
     health = client.get("/api/health")
     assert health.status_code == 200
-    assert health.json()["phase"] == 2
+    assert health.json()["phase"] == 3
     body = client.get("/api/capabilities").json()
     types = {item["type"]: item["available"] for item in body["jobs"]}
     assert types["demo"] is True
@@ -13,7 +13,7 @@ def test_health_and_capabilities(client):
     assert types["video_import"] is True
     assert types["ffmpeg_extract_frames"] is True
     assert types["analysis_replay"] is True
-    assert types["qwen_analyze_frames"] is False
+    assert types["qwen_analyze_frames"] is True
 
 
 def test_create_list_rename_project(client):
@@ -36,14 +36,14 @@ def test_empty_name_is_rejected(client):
     assert "이름" in response.json()["detail"]
 
 
-def test_planned_job_is_not_started(client):
+def test_analyze_job_requires_a_replay(client):
     project = client.post("/api/projects", json={"name": "계획"}).json()
     response = client.post(
         f"/api/projects/{project['id']}/jobs",
         json={"type": "qwen_analyze_frames", "payload": {}},
     )
     assert response.status_code == 400
-    assert response.json()["code"] == "not_in_this_phase"
+    assert "replay_id" in response.json()["detail"]
     assert client.get(f"/api/projects/{project['id']}/jobs").json() == []
 
 

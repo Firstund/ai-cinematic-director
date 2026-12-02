@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     load_env_file(repo_root() / ".env")
     parser = argparse.ArgumentParser(
         prog="cinematic",
-        description="AI 시네마틱 디렉터 Phase 2. 서버가 켜져 있어야 합니다.",
+        description="AI 시네마틱 디렉터 Phase 3. 서버가 켜져 있어야 합니다.",
     )
     parser.add_argument("--api", default=None, help="서버 주소. 기본은 http://127.0.0.1:8765")
     parser.add_argument("--json", action="store_true", help="응답 JSON만 출력합니다.")
@@ -43,8 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     settings_get.set_defaults(func=_settings_get)
     settings_set = settings_sub.add_parser("set")
     settings_set.add_argument("--base-url", required=True)
+    settings_set.add_argument("--model", default=None, help="LM Studio 모델 id. 예: qwen/qwen3-vl")
     settings_set.add_argument("--api-key", default=None, help="비우면 자리표시자로 되돌립니다. 생략하면 유지합니다.")
     settings_set.set_defaults(func=_settings_set)
+
+    lm_test = sub.add_parser("lm-test", help="저장한 주소와 모델로 짧은 응답을 받아 봅니다.")
+    lm_test.set_defaults(func=_lm_test)
 
     projects = sub.add_parser("projects", help="프로젝트")
     projects_sub = projects.add_subparsers(dest="projects_cmd", required=True)
@@ -148,6 +152,33 @@ def main(argv: list[str] | None = None) -> int:
     timeline_split.add_argument("section_id")
     timeline_split.add_argument("--at-ms", type=int, default=None)
     timeline_split.set_defaults(func=_timeline_split)
+
+    segment = sub.add_parser("segment", help="추출 데이터로 사건 구간을 나눕니다. 잠긴 구간은 유지합니다.")
+    segment.add_argument("project_id")
+    segment.add_argument("--replay", required=True)
+    segment.set_defaults(func=_segment)
+
+    analyze = sub.add_parser("analyze", help="구간을 LM Studio로 분석합니다. MP4는 보내지 않습니다.")
+    analyze.add_argument("project_id")
+    analyze.add_argument("--replay", required=True)
+    analyze.add_argument("--video", default=None)
+    analyze.add_argument("--sections", default="all", help="all 또는 쉼표로 구분한 구간 id")
+    analyze.add_argument("--wait", action="store_true")
+    analyze.add_argument("--timeout", type=float, default=None)
+    analyze.set_defaults(func=_analyze)
+
+    proposals = sub.add_parser("proposals", help="AI 경계 제안")
+    proposals_sub = proposals.add_subparsers(dest="proposals_cmd", required=True)
+    proposals_list = proposals_sub.add_parser("list")
+    proposals_list.add_argument("project_id")
+    proposals_list.add_argument("--replay", required=True)
+    proposals_list.set_defaults(func=_proposals_list)
+    proposals_accept = proposals_sub.add_parser("accept")
+    proposals_accept.add_argument("proposal_id")
+    proposals_accept.set_defaults(func=_proposals_accept)
+    proposals_reject = proposals_sub.add_parser("reject")
+    proposals_reject.add_argument("proposal_id")
+    proposals_reject.set_defaults(func=_proposals_reject)
 
     directing = sub.add_parser("directing", help="촬영 구간 JSON. ReplayMod 형식이 아닙니다.")
     directing_sub = directing.add_subparsers(dest="directing_cmd", required=True)
@@ -338,7 +369,11 @@ def _settings_get(args: argparse.Namespace) -> int:
     return _emit(
         args,
         payload,
-        [f"주소: {payload.get('lm_studio_base_url')}", f"토큰: {payload.get('api_key_mode')}"],
+        [
+            f"주소: {payload.get('lm_studio_base_url')}",
+            f"모델: {payload.get('lm_studio_model')}",
+            f"토큰: {payload.get('api_key_mode')}",
+        ],
     )
 
 
@@ -346,6 +381,8 @@ def _settings_set(args: argparse.Namespace) -> int:
     body: dict[str, Any] = {"lm_studio_base_url": args.base_url}
     if args.api_key is not None:
         body["lm_studio_api_key"] = args.api_key
+    if getattr(args, "model", None):
+        body["lm_studio_model"] = args.model
     payload = _request(args, "PUT", "/api/settings", body)
     return _emit(args, payload, ["저장했습니다.", f"주소: {payload.get('lm_studio_base_url')}"])
 
@@ -725,6 +762,59 @@ def _sync_align(args: argparse.Namespace) -> int:
 
 def _sync_reset(args: argparse.Namespace) -> int:
     return _sync_put(args, {"reset": True})
+
+
+def _lm_test(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", "/api/lmstudio/test")
+    return _emit(args, payload, [payload.get("detail") or ""])
+
+
+def _segment(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/timeline/segment",
+        {"replay_id": args.replay},
+    )
+    lines = [
+        f"{item['label']}  {item['startMs']}–{item['endMs']}ms  {item.get('kind') or ''}  {'잠김' if item.get('locked') else '자동'}"
+        for item in payload.get("sections") or []
+    ]
+    return _emit(args, payload, lines or ["구간이 없습니다."])
+
+
+def _analyze(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {"replay_id": args.replay}
+    if args.video:
+        body["video_id"] = args.video
+    if args.sections and args.sections != "all":
+        body["section_ids"] = [part.strip() for part in args.sections.split(",") if part.strip()]
+    payload = _request(args, "POST", f"/api/projects/{args.project_id}/analyze", body)
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"AI 분석을 시작했습니다. {payload['id']}"])
+
+
+def _proposals_list(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "GET",
+        f"/api/projects/{args.project_id}/analyses?replay_id={args.replay}",
+    )
+    lines = []
+    for item in payload.get("proposals") or []:
+        lines.append(f"{item['id']}  {item['action']}  {item['status']}  {item['sectionId']}")
+    return _emit(args, payload, lines or ["제안이 없습니다."])
+
+
+def _proposals_accept(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", f"/api/boundary-proposals/{args.proposal_id}/accept")
+    return _emit(args, payload, ["제안을 적용했습니다. 그 구간은 잠깁니다."])
+
+
+def _proposals_reject(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", f"/api/boundary-proposals/{args.proposal_id}/reject")
+    return _emit(args, payload, ["제안을 거절했습니다. 구간은 그대로입니다."])
 
 
 def _directing_export(args: argparse.Namespace) -> int:

@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "ai-cinematic-director.observation",
+  "title": "청크 관찰",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["observations", "visible_threats", "scene_mood"],
+  "properties": {
+    "observations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["t_ms", "what", "actors", "confidence"],
+        "properties": {
+          "t_ms": {"type": "integer"},
+          "what": {"type": "string"},
+          "actors": {"type": "array", "items": {"type": "string"}},
+          "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "visible_threats": {"type": "array", "items": {"type": "string"}},
+    "scene_mood": {"type": "string"}
+  }
+}

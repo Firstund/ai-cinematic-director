@@ -1,12 +1,13 @@
 [project]
 name = "cinematic-director"
-version = "0.3.0"
-description = "Local web app for the AI Minecraft Cinematic Director (Phase 2)."
+version = "0.4.0"
+description = "Local web app for the AI Minecraft Cinematic Director (Phase 3)."
 requires-python = ">=3.10"
 dependencies = [
     "fastapi==0.165.0",
     "uvicorn==0.55.0",
     "httpx==0.29.0",
+    "jsonschema==4.23.0",
 ]
 
 [project.optional-dependencies]
@@ -24,6 +25,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["cinematic_director*"]
+
+[tool.setuptools.package-data]
+cinematic_director = ["schemas/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

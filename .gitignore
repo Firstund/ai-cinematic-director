@@ -19,6 +19,7 @@ extractor/build/
 *.mcpr
 *.mcpr.cache/
 *.mcpr.tmp/
+phase3/results/
 phase0/results/*/tracks.json
 phase0/results/*/events.json
 phase0/results/*/entities.json

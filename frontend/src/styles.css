@@ -322,6 +322,12 @@ select {
 
 .timeline-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.82rem; }
 
+.meter-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
 .coverage {
   position: relative;
   height: 18px;

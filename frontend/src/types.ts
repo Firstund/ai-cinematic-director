@@ -9,6 +9,7 @@ export type Project = {
 export type Settings = {
   lm_studio_base_url: string;
   api_key_mode: "default_placeholder" | "custom";
+  lm_studio_model: string;
 };
 
 export type NativeModel = {
@@ -48,6 +49,12 @@ export type LmStatus = {
   loaded_context_length: number | null;
   context_length_exposed: boolean;
   notes: string[];
+  configured_model?: string;
+  model_listed?: boolean;
+  model_loaded?: boolean | null;
+  model_vision?: boolean | null;
+  model_context_length?: number | null;
+  model_context_exposed?: boolean;
 };
 
 export type JobStep = { name: string; label: string };
@@ -195,6 +202,14 @@ export type TimelineSection = {
   usable: boolean;
   overlaps: boolean;
   playerChoices: PlayerChoice[];
+  kind: string | null;
+  source: string;
+  confidence: string | null;
+  locked: boolean;
+  leadLocked: boolean;
+  evidence: { ref?: string; t?: number; kind?: string; note?: string }[];
+  leadWhy: string[];
+  leadAmbiguous: boolean;
 };
 
 export type TimelineDocument = {
@@ -213,6 +228,62 @@ export type TimelineDocument = {
   spanGapNote: string;
   players: Player[];
   sections: TimelineSection[];
+};
+
+export type KeyMoment = {
+  replay_ms: number;
+  what: string;
+  evidence: string[];
+  videoTimeMs?: number | null;
+};
+
+export type SceneDocument = {
+  status: string;
+  summary_ko?: string;
+  event_type?: string;
+  importance?: number;
+  tension?: number;
+  importance_reason?: string;
+  tension_reason?: string;
+  lead_player_uuid?: string | null;
+  key_moments?: KeyMoment[];
+  cinematic_moments?: { replay_ms: number; why: string }[];
+  uncertainties?: string[];
+  code_warnings?: string[];
+  validation_errors?: string[];
+  boundary_suggestion?: { action: string; at_ms: number | null; reason: string };
+  refined_range?: { start_ms: number; end_ms: number };
+};
+
+export type SceneAnalysis = {
+  id: string;
+  sectionId: string;
+  version: number;
+  status: "ok" | "failed" | string;
+  model: string;
+  promptVersion: string;
+  createdAt: string;
+  error: string | null;
+  document: SceneDocument;
+};
+
+export type BoundaryProposal = {
+  id: string;
+  projectId: string;
+  replayId: string;
+  sectionId: string;
+  analysisId: string;
+  action: string;
+  payload: { action: string; at_ms?: number | null; start_ms?: number | null; end_ms?: number | null; reason?: string };
+  validation: { acceptable: boolean; blocked: boolean; reasons: string[]; gameSupported: boolean; supportNote: string };
+  status: string;
+  createdAt: string;
+  decidedAt: string | null;
+};
+
+export type AnalysisBundle = {
+  analyses: SceneAnalysis[];
+  proposals: BoundaryProposal[];
 };
 
 export type FsEntry = { name: string; path: string; kind: "dir" | "mcpr" | "mp4" };

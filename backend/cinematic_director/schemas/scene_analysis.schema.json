@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "ai-cinematic-director.analysis",
+  "title": "사건 분석",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "start_ms",
+    "end_ms",
+    "event_type",
+    "summary_ko",
+    "participants",
+    "lead_player_uuid",
+    "importance",
+    "tension",
+    "importance_reason",
+    "tension_reason",
+    "key_moments",
+    "cinematic_moments",
+    "boundary_suggestion",
+    "uncertainties"
+  ],
+  "properties": {
+    "start_ms": {"type": "integer", "minimum": 0},
+    "end_ms": {"type": "integer", "minimum": 0},
+    "event_type": {
+      "type": "string",
+      "enum": ["combat", "chase", "flee", "encounter", "build", "explore", "rest", "interaction", "pickup", "unknown"]
+    },
+    "summary_ko": {"type": "string", "minLength": 1},
+    "participants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["player", "mob", "unknown"]},
+          "uuid": {"type": ["string", "null"]},
+          "entity_id": {"type": ["integer", "null"]},
+          "type_name": {"type": ["string", "null"]},
+          "name": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "lead_player_uuid": {"type": ["string", "null"]},
+    "importance": {"type": "number", "minimum": 0, "maximum": 1},
+    "tension": {"type": "number", "minimum": 0, "maximum": 1},
+    "importance_reason": {"type": "string", "minLength": 1},
+    "tension_reason": {"type": "string", "minLength": 1},
+    "key_moments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["replay_ms", "what", "evidence"],
+        "properties": {
+          "replay_ms": {"type": "integer"},
+          "what": {"type": "string", "minLength": 1},
+          "evidence": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "cinematic_moments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["replay_ms", "why"],
+        "properties": {
+          "replay_ms": {"type": "integer"},
+          "why": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "boundary_suggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "at_ms", "reason"],
+      "properties": {
+        "action": {"type": "string", "enum": ["keep", "split", "merge_next", "trim"]},
+        "at_ms": {"type": ["integer", "null"]},
+        "start_ms": {"type": ["integer", "null"]},
+        "end_ms": {"type": ["integer", "null"]},
+        "reason": {"type": "string"}
+      }
+    },
+    "uncertainties": {"type": "array", "items": {"type": "string"}}
+  }
+}
