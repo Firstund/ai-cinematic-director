@@ -39,6 +39,7 @@ export function AnalysisPanel({
 }) {
   const [timeline, setTimeline] = useState<TimelineDocument | null>(null);
   const [bundle, setBundle] = useState<AnalysisBundle | null>(null);
+  const [backupCount, setBackupCount] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,6 +56,10 @@ export function AnalysisPanel({
         `/api/projects/${projectId}/analyses?replay_id=${encodeURIComponent(replayId)}`,
       );
       setBundle(analyses);
+      const resets = await api<{ backups: { version: number }[] }>(
+        `/api/projects/${projectId}/timeline/resets?replay_id=${encodeURIComponent(replayId)}`,
+      );
+      setBackupCount(resets.backups.length);
       setSelected((current) => current ?? next.sections[0]?.id ?? null);
       setError(null);
     } catch (exc) {
@@ -72,6 +77,60 @@ export function AnalysisPanel({
   useEffect(() => {
     reload().catch(() => undefined);
   }, [reload, refreshKey]);
+
+  async function resetSections() {
+    if (!timeline) return;
+    const total = timeline.sections.length;
+    const locked = timeline.sections.filter((item) => item.locked || item.source === "user").length;
+    const ok = window.confirm(
+      `구간 ${total}개를 지웁니다. 이 중 잠긴 구간은 ${locked}개입니다.\n` +
+        "AI 분석 결과와 경계 제안도 함께 지우고, 분석 캐시도 비웁니다.\n" +
+        "지우기 전에 백업을 남깁니다. 이후 '최근 백업으로 되돌리기'로 복구할 수 있습니다.\n" +
+        "원본 리플레이, 추출된 게임 데이터, 가져온 영상, 뽑은 프레임은 지우지 않습니다.\n" +
+        "계속할까요?",
+    );
+    if (!ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api<{ timeline: TimelineDocument; backupVersion: number; deletedSections: number }>(
+        `/api/projects/${projectId}/timeline/reset`,
+        { method: "POST", body: JSON.stringify({ replay_id: replayId }) },
+      );
+      setTimeline(result.timeline);
+      setSelected(result.timeline.sections[0]?.id ?? null);
+      onChanged();
+      await reload();
+      setError(null);
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "구간을 초기화하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreLatest() {
+    const ok = window.confirm(
+      "최근 백업의 구간, AI 분석, 경계 제안을 되돌립니다. 지금 화면에 있는 구간은 그 백업으로 바뀝니다.",
+    );
+    if (!ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api<{ timeline: TimelineDocument }>(`/api/projects/${projectId}/timeline/restore`, {
+        method: "POST",
+        body: JSON.stringify({ replay_id: replayId }),
+      });
+      setTimeline(result.timeline);
+      setSelected(result.timeline.sections[0]?.id ?? null);
+      onChanged();
+      await reload();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "백업을 되돌리지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function segment() {
     setBusy(true);
@@ -142,9 +201,15 @@ export function AnalysisPanel({
     <div className="panel">
       <div className="row spread">
         <h2>AI 분석</h2>
-        <div className="row">
+        <div className="row wrap">
           <button type="button" onClick={segment} disabled={busy}>
             사건으로 나누기
+          </button>
+          <button type="button" onClick={resetSections} disabled={busy || !timeline?.sections.length}>
+            구간 초기화
+          </button>
+          <button type="button" onClick={restoreLatest} disabled={busy || backupCount === 0}>
+            최근 백업으로 되돌리기
           </button>
           <button type="button" onClick={() => analyze("all")} disabled={busy || !timeline?.sections.length}>
             모든 구간 AI 분석

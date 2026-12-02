@@ -22,6 +22,7 @@ from cinematic_director.lmstudio import api_key_mode, normalize_base_url
 from cinematic_director.lm_client import check_model, ping_model
 from cinematic_director.config import DEFAULT_LM_MODEL
 from cinematic_director.segment_events import apply_rule_segments
+from cinematic_director.section_reset import list_resets, reset_sections, restore_sections
 from cinematic_director.scene_analyze import frame_set_dir_mapping, present_analysis
 from cinematic_director.boundary import accept_proposal, reject_proposal
 from cinematic_director.replay_files import normalize_entered_path
@@ -78,6 +79,11 @@ class SplitBody(BaseModel):
 
 class SegmentBody(BaseModel):
     replay_id: str
+
+
+class RestoreBody(BaseModel):
+    replay_id: str
+    version: int | None = None
 
 
 class AnalyzeBody(BaseModel):
@@ -283,6 +289,24 @@ def register_routes(app: FastAPI) -> None:
         _require_project(request, project_id)
         _require_replay(request, project_id, body.replay_id)
         return apply_rule_segments(request.app.state.db, project_id, body.replay_id)
+
+    @app.get("/api/projects/{project_id}/timeline/resets")
+    def timeline_resets(project_id: str, request: Request, replay_id: str):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, replay_id)
+        return list_resets(request.app.state.db, project_id, replay_id)
+
+    @app.post("/api/projects/{project_id}/timeline/reset")
+    def timeline_reset(project_id: str, body: SegmentBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return reset_sections(request.app.state.db, project_id, body.replay_id)
+
+    @app.post("/api/projects/{project_id}/timeline/restore")
+    def timeline_restore(project_id: str, body: RestoreBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return restore_sections(request.app.state.db, project_id, body.replay_id, body.version)
 
     @app.post("/api/projects/{project_id}/analyze", status_code=202)
     def analyze_project(project_id: str, body: AnalyzeBody, request: Request):

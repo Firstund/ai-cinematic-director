@@ -1042,6 +1042,24 @@ class Database:
             (status, utcnow(), proposal_id),
         )
 
+    def section_delete_replay(self, project_id: str, replay_id: str) -> int:
+        return self._write(
+            "DELETE FROM timeline_sections WHERE project_id = ? AND replay_id = ?",
+            (project_id, replay_id),
+        )
+
+    def scene_analysis_delete_replay(self, project_id: str, replay_id: str) -> int:
+        return self._write(
+            "DELETE FROM scene_analyses WHERE project_id = ? AND replay_id = ?",
+            (project_id, replay_id),
+        )
+
+    def proposal_delete_replay(self, project_id: str, replay_id: str) -> int:
+        return self._write(
+            "DELETE FROM boundary_proposals WHERE project_id = ? AND replay_id = ?",
+            (project_id, replay_id),
+        )
+
     def proposal_supersede_pending(self, section_id: str, except_id: str | None = None) -> None:
         if except_id:
             self._write(

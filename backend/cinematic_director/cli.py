@@ -152,6 +152,15 @@ def main(argv: list[str] | None = None) -> int:
     timeline_split.add_argument("section_id")
     timeline_split.add_argument("--at-ms", type=int, default=None)
     timeline_split.set_defaults(func=_timeline_split)
+    timeline_reset = timeline_sub.add_parser("reset", help="구간, 분석, 제안을 지우고 처음의 전체 구간으로 되돌립니다.")
+    timeline_reset.add_argument("project_id")
+    timeline_reset.add_argument("--replay", required=True)
+    timeline_reset.set_defaults(func=_timeline_reset)
+    timeline_restore = timeline_sub.add_parser("restore", help="구간 초기화 백업을 되돌립니다.")
+    timeline_restore.add_argument("project_id")
+    timeline_restore.add_argument("--replay", required=True)
+    timeline_restore.add_argument("--version", type=int, default=None)
+    timeline_restore.set_defaults(func=_timeline_restore)
 
     segment = sub.add_parser("segment", help="추출 데이터로 사건 구간을 나눕니다. 잠긴 구간은 유지합니다.")
     segment.add_argument("project_id")
@@ -767,6 +776,35 @@ def _sync_reset(args: argparse.Namespace) -> int:
 def _lm_test(args: argparse.Namespace) -> int:
     payload = _request(args, "POST", "/api/lmstudio/test")
     return _emit(args, payload, [payload.get("detail") or ""])
+
+
+def _timeline_reset(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/timeline/reset",
+        {"replay_id": args.replay},
+    )
+    return _emit(
+        args,
+        payload,
+        [
+            f"백업 v{payload.get('backupVersion')} 을 남겼습니다.",
+            f"지운 구간 {payload.get('deletedSections')}개, 잠긴 구간 {payload.get('deletedLocked')}개.",
+        ],
+    )
+
+
+def _timeline_restore(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {"replay_id": args.replay}
+    if args.version is not None:
+        body["version"] = args.version
+    payload = _request(args, "POST", f"/api/projects/{args.project_id}/timeline/restore", body)
+    return _emit(
+        args,
+        payload,
+        [f"백업 v{payload.get('backupVersion')} 을 되돌렸습니다. 구간 {payload.get('restoredSections')}개."],
+    )
 
 
 def _segment(args: argparse.Namespace) -> int:

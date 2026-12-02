@@ -53,6 +53,7 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 - `GET /api/lmstudio/status` 는 연결 상태에 `configured_model`, `model_listed`, `model_loaded` 를 더합니다.
 - `POST /api/lmstudio/test` 는 저장한 모델에 짧은 문장만 보냅니다. 장면 품질을 재지 않습니다. `{ok, detail, reply}` 를 돌려줍니다.
 - `POST /api/projects/{id}/timeline/segment` body `{"replay_id": "..."}` 는 규칙으로 구간을 나눕니다. 잠긴 구간은 유지합니다.
+- `POST /api/projects/{id}/timeline/reset` 는 그 리플레이의 구간, AI 분석, 경계 제안을 모두 지우고 처음의 `전체` 구간만 다시 만듭니다. 지우기 전에 `section-resets/<replay_id>/vNNN.json` 백업을 남깁니다. 원본 `.mcpr`, 추출 폴더, 영상, 프레임은 건드리지 않습니다. `POST .../timeline/restore` 가 최근 백업을 되돌립니다.
 - `POST /api/projects/{id}/analyze` body `{"replay_id", "video_id"?, "section_ids"?}` 는 `qwen_analyze_frames` 작업을 시작합니다.
 - `GET /api/projects/{id}/analyses?replay_id=` 는 구간별 최신 분석과 경계 제안입니다.
 - `POST /api/boundary-proposals/{id}/accept` 와 `/reject`. 잠긴 구간이나 시간이 어긋난 제안은 적용되지 않습니다.
