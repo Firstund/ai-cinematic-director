@@ -4,6 +4,7 @@ import { FileBrowser } from "../components/FileBrowser";
 import { JobPanel } from "../components/JobPanel";
 import { PlayersPanel } from "../components/PlayersPanel";
 import { TimelinePanel } from "../components/TimelinePanel";
+import { AnalysisReplayPanel } from "../components/AnalysisReplayPanel";
 import { VideoSyncPanel } from "../components/VideoSyncPanel";
 import type { Job, Project, Replay } from "../types";
 
@@ -190,6 +191,18 @@ export function ProjectPage({ projectId }: { projectId: string }) {
         </div>
       ) : null}
 
+      <AnalysisReplayPanel
+        projectId={projectId}
+        replayId={selectedReplay}
+        refreshKey={`${boardKey}`}
+        onJob={(jobId) => {
+          setSelectedJob(jobId);
+          reload()
+            .then(() => setSelectedJob(jobId))
+            .catch((exc: unknown) => setError(messageOf(exc)));
+        }}
+      />
+
       <VideoSyncPanel
         projectId={projectId}
         replayId={selectedReplay}
@@ -365,6 +378,7 @@ const JOB_LABEL: Record<string, string> = {
   replaystudio_extract: "추출",
   video_import: "영상",
   ffmpeg_extract_frames: "프레임",
+  analysis_replay: "분석 렌더",
   demo: "데모",
 };
 

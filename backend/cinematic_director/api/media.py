@@ -10,6 +10,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from cinematic_director.analysis_camera import normalize_options
+
 from cinematic_director.db import new_id
 from cinematic_director.errors import UserFacingError
 from cinematic_director.frame_manifest import apply_mapping, read_manifest, write_manifest
@@ -32,6 +34,13 @@ class MappingBody(BaseModel):
     points: list[dict[str, Any]] = Field(default_factory=list)
     reset: bool = False
     replay_id: str | None = None
+
+
+class AnalysisBody(BaseModel):
+    replay_id: str | None = None
+    distance: float | None = None
+    height: float | None = None
+    interval_ms: int | None = None
 
 
 class SampleBody(BaseModel):
@@ -127,6 +136,43 @@ def register_media_routes(app: FastAPI) -> None:
         sampling_settings(payload)
         return _enqueue(request, project_id, "ffmpeg_extract_frames", payload)
 
+    @app.get("/api/projects/{project_id}/analysis-replays")
+    def list_analysis(project_id: str, request: Request):
+        _require_project(request, project_id)
+        return [_present_analysis(project_id, item) for item in request.app.state.db.analysis_list(project_id)]
+
+    @app.post("/api/projects/{project_id}/analysis-replays", status_code=202)
+    def create_analysis(project_id: str, body: AnalysisBody, request: Request):
+        _require_project(request, project_id)
+        normalize_options(body.distance, body.height, body.interval_ms)
+        payload: dict[str, Any] = {}
+        if body.replay_id:
+            _require_replay_id(request, project_id, body.replay_id)
+            payload["replay_id"] = body.replay_id
+        if body.distance is not None:
+            payload["distance"] = body.distance
+        if body.height is not None:
+            payload["height"] = body.height
+        if body.interval_ms is not None:
+            payload["interval_ms"] = body.interval_ms
+        return _enqueue(request, project_id, "analysis_replay", payload)
+
+    @app.get("/api/projects/{project_id}/analysis-replays/{export_id}/file")
+    def download_analysis(project_id: str, export_id: str, request: Request):
+        project = _require_project(request, project_id)
+        row = request.app.state.db.analysis_get(export_id)
+        if row is None or row["project_id"] != project_id:
+            raise UserFacingError("분석용 리플레이를 찾지 못했습니다.", status_code=404, code="not_found")
+        path = Path(row["path"]).resolve()
+        root = Path(project["workspace_dir"]).resolve()
+        try:
+            path.relative_to(root)
+        except ValueError as exc:
+            raise UserFacingError("그 파일은 프로젝트 폴더 밖에 있습니다.", code="unsafe_path") from exc
+        if not path.is_file():
+            raise UserFacingError("분석용 리플레이 파일이 없습니다.", status_code=404, code="not_found")
+        return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+
     @app.get("/api/projects/{project_id}/sync")
     def sync_lookup(
         project_id: str,
@@ -182,6 +228,22 @@ def register_media_routes(app: FastAPI) -> None:
         document["mediaUrl"] = f"/api/projects/{project_id}/videos/{video['id']}/media"
         del project
         return document
+
+
+def _present_analysis(project_id: str, row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "projectId": project_id,
+        "replayId": row["replay_id"],
+        "filename": Path(row["path"]).name,
+        "sizeBytes": row["size_bytes"],
+        "sha256": row["sha256"],
+        "sourceSha256": row["source_sha256"],
+        "options": row["options"],
+        "summary": row["summary"],
+        "createdAt": row["created_at"],
+        "downloadUrl": f"/api/projects/{project_id}/analysis-replays/{row['id']}/file",
+    }
 
 
 def resolve_mp4(raw: str) -> Path:

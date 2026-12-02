@@ -151,7 +151,22 @@ CREATE TABLE IF NOT EXISTS frame_sets (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS analysis_replays (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    replay_id TEXT NOT NULL,
+    job_id TEXT,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    source_sha256 TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_videos_project ON videos(project_id, imported_at);
+CREATE INDEX IF NOT EXISTS idx_analysis_project ON analysis_replays(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_frames_video ON frame_sets(project_id, video_id, created_at);
 """
 
@@ -730,6 +745,52 @@ class Database:
             (frame_set_id, project_id, video_id, job_id, manifest_path, utcnow()),
         )
 
+    def analysis_insert(
+        self,
+        export_id: str,
+        project_id: str,
+        replay_id: str,
+        job_id: str | None,
+        path: str,
+        sha256: str,
+        size_bytes: int,
+        source_sha256: str,
+        options: dict[str, Any],
+        summary: dict[str, Any],
+    ) -> None:
+        self._write(
+            """
+            INSERT INTO analysis_replays(
+                id, project_id, replay_id, job_id, path, sha256, size_bytes,
+                source_sha256, options_json, summary_json, created_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                export_id,
+                project_id,
+                replay_id,
+                job_id,
+                path,
+                sha256,
+                size_bytes,
+                source_sha256,
+                json.dumps(options, ensure_ascii=False),
+                json.dumps(summary, ensure_ascii=False),
+                utcnow(),
+            ),
+        )
+
+    def analysis_list(self, project_id: str) -> list[dict[str, Any]]:
+        rows = self._read(
+            "SELECT * FROM analysis_replays WHERE project_id = ? ORDER BY created_at DESC",
+            (project_id,),
+        )
+        return [_analysis(row) for row in rows]
+
+    def analysis_get(self, export_id: str) -> dict[str, Any] | None:
+        rows = self._read("SELECT * FROM analysis_replays WHERE id = ?", (export_id,))
+        return _analysis(rows[0]) if rows else None
+
     def frame_set_latest(self, project_id: str, video_id: str) -> dict[str, Any] | None:
         rows = self._read(
             """
@@ -798,6 +859,22 @@ def _section(row: sqlite3.Row) -> dict[str, Any]:
         "lead_player_uuid": row["lead_player_uuid"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+    }
+
+
+def _analysis(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "project_id": row["project_id"],
+        "replay_id": row["replay_id"],
+        "job_id": row["job_id"],
+        "path": row["path"],
+        "sha256": row["sha256"],
+        "size_bytes": row["size_bytes"],
+        "source_sha256": row["source_sha256"],
+        "options": json.loads(row["options_json"]),
+        "summary": json.loads(row["summary_json"]),
+        "created_at": row["created_at"],
     }
 
 

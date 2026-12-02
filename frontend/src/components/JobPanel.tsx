@@ -7,6 +7,7 @@ const JOB_LABEL: Record<string, string> = {
   replaystudio_extract: "리플레이 추출",
   video_import: "분석 영상 가져오기",
   ffmpeg_extract_frames: "프레임 뽑기",
+  analysis_replay: "분석용 리플레이",
   demo: "데모 작업",
 };
 

@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -225,6 +226,26 @@ def main(argv: list[str] | None = None) -> int:
     sync_reset.add_argument("project_id")
     sync_reset.add_argument("--video", required=True)
     sync_reset.set_defaults(func=_sync_reset)
+
+    analysis = sub.add_parser("analysis-replay", help="뒤에서 따라가는 분석용 리플레이 복사본")
+    analysis_sub = analysis.add_subparsers(dest="analysis_cmd", required=True)
+    analysis_create = analysis_sub.add_parser("create")
+    analysis_create.add_argument("project_id")
+    analysis_create.add_argument("--replay", default=None)
+    analysis_create.add_argument("--distance", type=float, default=None)
+    analysis_create.add_argument("--height", type=float, default=None)
+    analysis_create.add_argument("--interval-ms", type=int, default=None)
+    analysis_create.add_argument("--wait", action="store_true")
+    analysis_create.add_argument("--timeout", type=float, default=None)
+    analysis_create.set_defaults(func=_analysis_create)
+    analysis_list = analysis_sub.add_parser("list")
+    analysis_list.add_argument("project_id")
+    analysis_list.set_defaults(func=_analysis_list)
+    analysis_download = analysis_sub.add_parser("download")
+    analysis_download.add_argument("project_id")
+    analysis_download.add_argument("--id", dest="export_id", default=None)
+    analysis_download.add_argument("--out", required=True)
+    analysis_download.set_defaults(func=_analysis_download)
 
     args = parser.parse_args(argv)
     try:
@@ -510,6 +531,53 @@ def _timeline_delete(args: argparse.Namespace) -> int:
 def _timeline_split(args: argparse.Namespace) -> int:
     payload = _request(args, "POST", f"/api/timeline/sections/{args.section_id}/split", {"at_ms": args.at_ms})
     return _emit(args, payload, ["구간을 나눴습니다."])
+
+
+def _analysis_create(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {}
+    if args.replay:
+        body["replay_id"] = args.replay
+    if args.distance is not None:
+        body["distance"] = args.distance
+    if args.height is not None:
+        body["height"] = args.height
+    if args.interval_ms is not None:
+        body["interval_ms"] = args.interval_ms
+    payload = _request(args, "POST", f"/api/projects/{args.project_id}/analysis-replays", body)
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"분석용 리플레이 만들기를 시작했습니다. {payload['id']}"])
+
+
+def _analysis_list(args: argparse.Namespace) -> int:
+    payload = _request(args, "GET", f"/api/projects/{args.project_id}/analysis-replays")
+    lines = [
+        f"{item['id']}  {item['filename']}  키프레임 {item.get('summary', {}).get('cameraKeyframes')}"
+        for item in payload
+    ]
+    return _emit(args, payload, lines or ["만든 분석용 리플레이가 없습니다."])
+
+
+def _analysis_download(args: argparse.Namespace) -> int:
+    exports = _request(args, "GET", f"/api/projects/{args.project_id}/analysis-replays")
+    if args.export_id:
+        chosen = next((item for item in exports if item["id"] == args.export_id), None)
+    else:
+        chosen = exports[0] if len(exports) == 1 else None
+        if len(exports) > 1:
+            raise CliError("분석용 리플레이가 여러 개입니다. --id 로 지정해 주세요.")
+    if chosen is None:
+        raise CliError("받을 분석용 리플레이가 없습니다.")
+    destination = Path(args.out)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with httpx.stream("GET", _api(args) + chosen["downloadUrl"], timeout=None) as response:
+        if response.status_code >= 400:
+            body = response.read().decode("utf-8", errors="replace")
+            raise CliError(body[:500] or str(response.status_code))
+        with destination.open("wb") as handle:
+            for chunk in response.iter_bytes():
+                handle.write(chunk)
+    return _emit(args, chosen, [f"저장했습니다. {destination}"])
 
 
 def _videos_list(args: argparse.Namespace) -> int:

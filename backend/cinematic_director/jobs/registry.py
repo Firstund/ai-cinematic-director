@@ -12,13 +12,14 @@ How to add a later-phase job
    Phase 0 note or the official doc next to any new parser.
 
 Phase 2 runs ``demo``, ``replay_import``, ``replaystudio_extract``,
-``video_import``, and ``ffmpeg_extract_frames``.
+``video_import``, ``ffmpeg_extract_frames``, and ``analysis_replay``.
 The names below are reserved so a client cannot pretend those steps ran.
 """
 
 from __future__ import annotations
 
 from cinematic_director.errors import UserFacingError
+from cinematic_director.jobs.analysis_replay import AnalysisReplayJob
 from cinematic_director.jobs.demo import DemoJob
 from cinematic_director.jobs.frame_sample import FrameSampleJob
 from cinematic_director.jobs.replay_extract import ReplayExtractJob
@@ -31,6 +32,7 @@ JOBS: dict[str, object] = {
     "replaystudio_extract": ReplayExtractJob(),
     "video_import": VideoImportJob(),
     "ffmpeg_extract_frames": FrameSampleJob(),
+    "analysis_replay": AnalysisReplayJob(),
 }
 
 # Not callable. Descriptions are for the UI and for Codex, not a claim that

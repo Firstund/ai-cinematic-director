@@ -204,6 +204,7 @@ def test_help_lists_video_commands(capsys):
     assert "videos" in text
     assert "frames" in text
     assert "sync" in text
+    assert "analysis-replay" in text
 
 
 def _seed_extraction(client, project_id: str, replay_id: str) -> None:

@@ -191,6 +191,26 @@ cinematic sync reset <project_id> --video <video_id>
 
 FFmpeg가 PATH에 없으면 Windows x64 LGPL 정적 빌드를 `tools/ffmpeg` 에 받습니다. 받는 주소가 거절되면 고정해 둔 2026-07-31 빌드로 다시 받습니다. 둘 다 실패하면 수동 설치 주소가 오류 문장에 있습니다. `tools/` 는 git에 넣지 않습니다.
 
+### 분석용 렌더 리플레이
+
+`timelines.json` 의 `""` 타임라인만 바꿉니다. 모양은 [replay-cinematic-director](https://github.com/Firstund/replay-cinematic-director) 가 게임에서 확인한 시간 경로(linear `timestamp`)와 카메라 경로(catmull-rom, `camera:rotation` / `camera:position`)와 같습니다. 다른 키는 만들지 않습니다. 시간 경로의 `timestamp` 는 경로 시각과 같습니다(1:1).
+
+원본 `.mcpr` 과 `replays/<replay_id>.mcpr` 복사본은 열어서 읽기만 합니다. 새 파일은 `exports/<원래이름>_analysis_follow.mcpr` 입니다.
+
+- `POST /api/projects/{id}/analysis-replays` body `{"replay_id", "distance": 5, "height": 2.5, "interval_ms": 1000}` → 202, 작업 `analysis_replay`
+- `GET /api/projects/{id}/analysis-replays`
+- `GET /api/projects/{id}/analysis-replays/{export_id}/file` 다운로드
+
+기본은 뒤 5칸, 발 위 2.5칸, 1초마다 키프레임입니다. 위치 기록이 2초 넘게 비거나, 한 번에 멀리 움직이거나, 녹화한 사람의 사망이 있으면 그 구간은 날아가지 않고 1밀리초 안에 다음 위치로 옮깁니다.
+
+CLI:
+
+```text
+cinematic analysis-replay create <project_id> --distance 5 --height 2.5 --interval-ms 1000 --wait
+cinematic analysis-replay list <project_id>
+cinematic analysis-replay download <project_id> --out C:\clips\analysis_follow.mcpr
+```
+
 ## 데이터 위치
 
 기본 데이터 폴더는 저장소의 `data/` 입니다. `CINEMATIC_DATA_DIR` 로 바꿀 수 있습니다.
@@ -201,5 +221,6 @@ FFmpeg가 PATH에 없으면 Windows x64 LGPL 정적 빌드를 `tools/ffmpeg` 에
 - `data/projects/<id>/videos/<video_id>/source.mp4` 분석 영상 복사본
 - `data/projects/<id>/videos/<video_id>/time_mapping.json` 시간 맞추기
 - `data/projects/<id>/videos/<video_id>/frames/` 프레임과 `manifest.json`. 원본 MP4는 여기 없습니다.
+- `data/projects/<id>/exports/<이름>_analysis_follow.mcpr` 카메라만 넣은 분석용 리플레이. 원본과 소스 복사본은 여기 없습니다.
 
 SQLite 파일과 복사본은 git에 넣지 않습니다.
