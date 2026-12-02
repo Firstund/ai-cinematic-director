@@ -273,3 +273,107 @@ def test_user_section_stays_locked_and_split_is_only_a_proposal(client, tmp_path
         assert source.read_bytes() == before
     finally:
         server.shutdown()
+
+
+def _list_8b(server) -> None:
+    server.routes["/v1/models"] = (200, {"data": [{"id": "qwen/qwen3-vl-8b"}, {"id": "text-embedding-nomic"}]})
+    server.routes["/api/v1/models"] = (
+        200,
+        {
+            "models": [
+                {
+                    "key": "qwen/qwen3-vl-8b",
+                    "type": "llm",
+                    "capabilities": {"vision": True},
+                    "loaded_instances": [{"config": {"context_length": 8192}}],
+                },
+                {
+                    "key": "text-embedding-nomic",
+                    "type": "embedding",
+                    "capabilities": {"vision": False},
+                    "loaded_instances": [{"config": {"context_length": 2048}}],
+                },
+            ]
+        },
+    )
+
+
+def test_job_uses_the_loaded_8b_id_when_the_saved_id_is_the_old_short_name(client, tmp_path, monkeypatch):
+    server = _server()
+    _list_8b(server)
+    try:
+        project, replay_id, source, before = _prepare(client, tmp_path, monkeypatch)
+        port = server.server_address[1]
+        saved = client.put(
+            "/api/settings",
+            json={"lm_studio_base_url": f"http://127.0.0.1:{port}/v1", "lm_studio_model": "qwen/qwen3-vl"},
+        )
+        assert saved.json()["lm_studio_model"] == "qwen/qwen3-vl"
+        started = client.post(
+            f"/api/projects/{project['id']}/jobs",
+            json={
+                "type": "qwen_analyze_frames",
+                "payload": {"replay_id": replay_id, "model": "stale-snapshot"},
+            },
+        ).json()
+        job = wait_job(client, started["id"], timeout=8)
+        assert job["status"] == "succeeded", job
+        assert job["result"]["model"] == "qwen/qwen3-vl-8b"
+        sent = {item.get("model") for item in server.posts}
+        assert sent == {"qwen/qwen3-vl-8b"}
+        assert source.read_bytes() == before
+    finally:
+        server.shutdown()
+
+
+def test_resume_reads_the_model_saved_after_the_failure(client, tmp_path, monkeypatch):
+    server = _server()
+    server.routes["/api/v1/models"] = (
+        200,
+        {
+            "models": [
+                {
+                    "key": "qwen/qwen3-vl",
+                    "type": "llm",
+                    "capabilities": {"vision": True},
+                    "loaded_instances": [{"config": {"context_length": 8192}}],
+                },
+                {
+                    "key": "other-vision",
+                    "type": "llm",
+                    "capabilities": {"vision": True},
+                    "loaded_instances": [{"config": {"context_length": 8192}}],
+                },
+            ]
+        },
+    )
+    try:
+        project, replay_id, _source, _before = _prepare(client, tmp_path, monkeypatch)
+        port = server.server_address[1]
+        client.put(
+            "/api/settings",
+            json={"lm_studio_base_url": f"http://127.0.0.1:{port}/v1", "lm_studio_model": "missing-model"},
+        )
+        started = client.post(f"/api/projects/{project['id']}/analyze", json={"replay_id": replay_id}).json()
+        failed = wait_job(client, started["id"], timeout=8)
+        assert failed["status"] == "failed"
+        assert "missing-model" in (failed["error"] or "")
+        client.app.state.db.checkpoint_add(
+            started["id"],
+            0,
+            "resolve",
+            {"replay_id": replay_id, "model": "qwen/qwen3-vl", "section_ids": None},
+        )
+        client.put(
+            "/api/settings",
+            json={"lm_studio_base_url": f"http://127.0.0.1:{port}/v1", "lm_studio_model": "qwen/qwen3-vl"},
+        )
+        server.posts.clear()
+        resumed = client.post(f"/api/jobs/{started['id']}/resume")
+        assert resumed.status_code == 200
+        job = wait_job(client, started["id"], timeout=8)
+        assert job["status"] == "succeeded", job
+        assert job["result"]["model"] == "qwen/qwen3-vl"
+        assert {item.get("model") for item in server.posts} == {"qwen/qwen3-vl"}
+    finally:
+        server.shutdown()

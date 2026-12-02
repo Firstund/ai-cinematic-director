@@ -6,7 +6,7 @@
 
 ## 준비
 
-1. LM Studio를 켭니다. 런타임은 Vulkan, 모델은 `qwen/qwen3-vl` (GGUF, Q4_K_M), 컨텍스트 길이는 8192입니다.
+1. LM Studio를 켭니다. 런타임은 Vulkan, 모델은 `qwen/qwen3-vl-8b` (GGUF, Q4_K_M), 컨텍스트 길이는 8192입니다.
 2. 왼쪽 Developer 탭에서 서버를 시작합니다. 주소는 `http://localhost:1234` 입니다.
 3. 이 저장소에서 한 번만, 백엔드를 설치합니다.
 
@@ -38,7 +38,7 @@ python phase3\manual_analyze.py --frames-dir data\projects\프로젝트ID\videos
 ## 앱 화면에서 실행
 
 1. `start.bat`으로 앱을 켭니다. 주소는 `http://127.0.0.1:8765` 입니다.
-2. **주소와 모델**에서 주소 `http://localhost:1234/v1`, 모델 `qwen/qwen3-vl`을 확인하고 **모델 시험**을 누릅니다.
+2. **주소와 모델**에서 주소 `http://localhost:1234/v1`, 모델 `qwen/qwen3-vl-8b`를 확인합니다. 다르면 **이 모델 쓰기**를 누른 뒤 **모델 시험**을 누릅니다.
 3. 리플레이를 넣고 추출한 뒤, 분석 MP4를 넣고 프레임을 뽑습니다.
 4. **사건으로 나누기**, 이어서 **선택한 구간 AI 분석**을 누릅니다.
 5. 설명과 중요도, 긴장이 보이고, 핵심 순간의 초를 누르면 영상이 그 시각으로 이동하면 동작한 것입니다.

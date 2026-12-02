@@ -55,6 +55,10 @@ export type LmStatus = {
   model_vision?: boolean | null;
   model_context_length?: number | null;
   model_context_exposed?: boolean;
+  resolved_model?: string | null;
+  model_exact?: boolean;
+  model_autoselected?: boolean;
+  model_choices?: { id: string; display_name: string | null; loaded: boolean; vision: boolean }[];
 };
 
 export type JobStep = { name: string; label: string };

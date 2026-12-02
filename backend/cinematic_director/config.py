@@ -9,7 +9,9 @@ from pathlib import Path
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_LM_BASE_URL = "http://localhost:1234/v1"
-DEFAULT_LM_MODEL = "qwen/qwen3-vl"
+DEFAULT_LM_MODEL = "qwen/qwen3-vl-8b"
+# Seeded before the user's PC reported the loaded id. Migrated once on startup.
+PREVIOUS_DEFAULT_LM_MODEL = "qwen/qwen3-vl"
 # Official OpenAI-compat examples send this when "Require Authentication" is off.
 # https://lmstudio.ai/docs/developer/core/authentication
 DEFAULT_LM_API_KEY_PLACEHOLDER = "lm-studio"

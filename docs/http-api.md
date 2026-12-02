@@ -49,7 +49,7 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 
 ### AI 분석
 
-- `PUT /api/settings` 에 `lm_studio_model` 을 넣을 수 있습니다. 생략하면 기존 모델 id를 유지합니다. 기본은 `qwen/qwen3-vl` 입니다.
+- `PUT /api/settings` 에 `lm_studio_model` 을 넣을 수 있습니다. 생략하면 기존 모델 id를 유지합니다. 기본은 `qwen/qwen3-vl-8b` 입니다. 예전 기본값 `qwen/qwen3-vl` 은 다음 시작 때 새 기본값으로 바꿉니다. 분석 작업은 체크포인트에 적힌 id가 아니라, 실행 순간에 저장된 id를 읽습니다.
 - `GET /api/lmstudio/status` 는 연결 상태에 `configured_model`, `model_listed`, `model_loaded` 를 더합니다.
 - `POST /api/lmstudio/test` 는 저장한 모델에 짧은 문장만 보냅니다. 장면 품질을 재지 않습니다. `{ok, detail, reply}` 를 돌려줍니다.
 - `POST /api/projects/{id}/timeline/segment` body `{"replay_id": "..."}` 는 규칙으로 구간을 나눕니다. 잠긴 구간은 유지합니다.
@@ -62,7 +62,7 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 CLI:
 
 ```text
-cinematic settings set --base-url http://localhost:1234/v1 --model qwen/qwen3-vl
+cinematic settings set --base-url http://localhost:1234/v1 --model qwen/qwen3-vl-8b
 cinematic lm-test
 cinematic segment <project> --replay <id>
 cinematic analyze <project> --replay <id> --sections all|<id,id> --wait
@@ -89,7 +89,7 @@ cinematic proposals reject <proposal_id>
 ### 설정과 LM Studio
 
 - `GET /api/settings`
-- `PUT /api/settings` body: `{"lm_studio_base_url": "http://localhost:1234/v1", "lm_studio_api_key": null, "lm_studio_model": "qwen/qwen3-vl"}`
+- `PUT /api/settings` body: `{"lm_studio_base_url": "http://localhost:1234/v1", "lm_studio_api_key": null, "lm_studio_model": "qwen/qwen3-vl-8b"}`
 
 `lm_studio_api_key` 를 생략하면 기존 토큰을 유지합니다. 빈 문자열이면 기본 자리표시자로 되돌립니다. 응답에는 토큰 값이 없고 `api_key_mode` 만 있습니다. `default_placeholder` 는 공식 예시와 같이 `Authorization: Bearer lm-studio` 를 보냅니다. `custom` 은 저장한 토큰을 보냅니다.
 

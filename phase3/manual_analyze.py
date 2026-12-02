@@ -28,6 +28,8 @@ from cinematic_director.analysis_schema import (  # noqa: E402
     response_format,
     validate_schema,
 )
+from cinematic_director.config import DEFAULT_LM_MODEL, load_settings  # noqa: E402
+from cinematic_director.db import Database  # noqa: E402
 from cinematic_director.lm_client import LmClient, LmRequestError, check_model  # noqa: E402
 from cinematic_director.scene_analyze import SYSTEM_KO, _data_url  # noqa: E402
 
@@ -39,9 +41,14 @@ TINY_JPEG = bytes.fromhex(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="이 PC의 LM Studio로 분석 스키마를 한 번 부릅니다.")
-    parser.add_argument("--base-url", default="http://localhost:1234/v1")
-    parser.add_argument("--model", default="qwen/qwen3-vl")
-    parser.add_argument("--api-key", default="")
+    saved = _saved_lm_settings()
+    parser.add_argument("--base-url", default=saved["base_url"])
+    parser.add_argument(
+        "--model",
+        default=saved["model"],
+        help="생략하면 앱에 저장한 모델 id를 씁니다.",
+    )
+    parser.add_argument("--api-key", default=saved["api_key"])
     parser.add_argument("--frames-dir", default=None, help="f_000000.jpg 같은 JPEG가 있는 폴더. 없으면 작은 시험 이미지를 만듭니다.")
     parser.add_argument("--timeout", type=float, default=180.0)
     args = parser.parse_args()
@@ -53,11 +60,15 @@ def main() -> int:
         for note in report.get("notes") or []:
             print(f"- {note}")
         return 1
+    resolved = report.get("resolved_model") or args.model
     if not report.get("model_listed") or not report.get("model_loaded"):
-        print(f"모델 '{args.model}' 을 목록에서 찾았거나 로드된 상태가 아닙니다.")
+        print(f"모델 '{args.model}' 로 분석을 시작하지 못했습니다. 고른 id: {resolved}")
         for note in report.get("notes") or []:
             print(f"- {note}")
         return 1
+    for note in report.get("notes") or []:
+        if "골랐습니다" in note or "그것을 씁니다" in note:
+            print(note)
 
     frames = _frames(Path(args.frames_dir) if args.frames_dir else None)
     print(f"이미지 {len(frames)}장을 보냅니다. MP4는 보내지 않습니다.")
@@ -70,7 +81,8 @@ def main() -> int:
             }
         )
         content.append({"type": "image_url", "image_url": {"url": _data_url(path)}})
-    client = LmClient(report["base_url"], args.api_key, args.model, timeout_s=args.timeout, transport_retries=1)
+    print(f"요청에 쓰는 모델 id: {resolved}")
+    client = LmClient(report["base_url"], args.api_key, resolved, timeout_s=args.timeout, transport_retries=1)
     try:
         raw = client.complete(
             [{"role": "system", "content": SYSTEM_KO}, {"role": "user", "content": content}],
@@ -115,6 +127,20 @@ def main() -> int:
     print("스키마 검사는 통과했습니다. 아래 문장이 실제 장면과 맞는지는 직접 봐 주세요.")
     print(summary)
     return 0
+
+
+def _saved_lm_settings() -> dict[str, str]:
+    """The same SQLite row the web app and the analysis job read."""
+    fallback = {"base_url": "http://localhost:1234/v1", "model": DEFAULT_LM_MODEL, "api_key": ""}
+    try:
+        settings = load_settings()
+        db = Database(settings.data_dir / "app.sqlite")
+    except Exception:
+        return fallback
+    base_url = db.setting_get("lm_studio_base_url") or fallback["base_url"]
+    model = db.setting_get("lm_studio_model") or fallback["model"]
+    api_key = db.setting_get("lm_studio_api_key") or ""
+    return {"base_url": base_url, "model": model, "api_key": api_key}
 
 
 def _frames(folder: Path | None) -> list[tuple[Path, int, int]]:

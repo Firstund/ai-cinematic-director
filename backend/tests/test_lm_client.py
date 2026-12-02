@@ -69,6 +69,76 @@ def test_frames_budget_keeps_the_phase0_eight_frame_chunk():
     assert frames_for_budget(2000, 400) < 8
 
 
+def _native(key: str, *, model_type: str = "llm", vision: bool = True, loaded: bool = True) -> dict:
+    return {
+        "key": key,
+        "type": model_type,
+        "display_name": key,
+        "capabilities": {"vision": vision},
+        "loaded_instances": [{"config": {"context_length": 8192}}] if loaded else [],
+    }
+
+
+def _point(server, models: list[dict]) -> str:
+    server.routes["/v1/models"] = (200, {"data": [{"id": item["key"]} for item in models]})
+    server.routes["/api/v1/models"] = (200, {"models": models})
+    return f"http://127.0.0.1:{server.server_address[1]}/v1"
+
+
+def test_short_id_selects_the_one_model_that_starts_with_it():
+    server = _server()
+    try:
+        url = _point(
+            server,
+            [
+                _native("qwen/qwen3-vl-8b"),
+                _native("text-embedding-nomic", model_type="embedding", vision=False),
+            ],
+        )
+        report = check_model(url, "", "qwen/qwen3-vl", timeout=3)
+    finally:
+        server.shutdown()
+    assert report["model_exact"] is False
+    assert report["model_autoselected"] is True
+    assert report["resolved_model"] == "qwen/qwen3-vl-8b"
+    assert report["model_loaded"] is True
+    assert [item["id"] for item in report["model_choices"]] == ["qwen/qwen3-vl-8b"]
+    assert any("qwen/qwen3-vl-8b" in note for note in report["notes"])
+
+
+def test_one_loaded_vision_model_is_used_when_the_id_does_not_match():
+    server = _server()
+    try:
+        url = _point(
+            server,
+            [
+                _native("qwen/qwen3-vl-8b"),
+                _native("text-embedding-nomic", model_type="embedding", vision=False),
+                _native("some-text-model", vision=False, loaded=False),
+            ],
+        )
+        report = check_model(url, "", "missing-model", timeout=3)
+    finally:
+        server.shutdown()
+    assert report["resolved_model"] == "qwen/qwen3-vl-8b"
+    assert report["model_choice_reason"] == "only_loaded_vision"
+    assert "text-embedding-nomic" not in {item["id"] for item in report["model_choices"]}
+
+
+def test_two_loaded_vision_models_are_not_guessed():
+    server = _server()
+    try:
+        url = _point(server, [_native("qwen/qwen3-vl-8b"), _native("other-vision")])
+        report = check_model(url, "", "missing-model", timeout=3)
+    finally:
+        server.shutdown()
+    assert report["resolved_model"] is None
+    assert report["model_listed"] is False
+    assert {item["id"] for item in report["model_choices"]} == {"qwen/qwen3-vl-8b", "other-vision"}
+    joined = " ".join(report["notes"])
+    assert "qwen/qwen3-vl-8b" in joined and "other-vision" in joined
+
+
 def test_model_check_reads_the_configured_id():
     server = _server()
     try:

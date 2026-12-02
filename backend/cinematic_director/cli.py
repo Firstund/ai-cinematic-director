@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     settings_get.set_defaults(func=_settings_get)
     settings_set = settings_sub.add_parser("set")
     settings_set.add_argument("--base-url", required=True)
-    settings_set.add_argument("--model", default=None, help="LM Studio 모델 id. 예: qwen/qwen3-vl")
+    settings_set.add_argument("--model", default=None, help="LM Studio 모델 id. 예: qwen/qwen3-vl-8b")
     settings_set.add_argument("--api-key", default=None, help="비우면 자리표시자로 되돌립니다. 생략하면 유지합니다.")
     settings_set.set_defaults(func=_settings_set)
 

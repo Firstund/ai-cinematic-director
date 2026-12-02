@@ -1,5 +1,28 @@
 import json
 
+from cinematic_director.api.app import _seed_settings
+from cinematic_director.config import Settings
+from cinematic_director.db import Database
+
+
+def test_old_default_model_id_is_replaced_on_startup(tmp_path):
+    db = Database(tmp_path / "app.sqlite")
+    db.setting_set("lm_studio_model", "qwen/qwen3-vl")
+    settings = Settings(
+        data_dir=tmp_path,
+        host="127.0.0.1",
+        port=8765,
+        frontend_dist=tmp_path / "frontend",
+        lm_studio_base_url="http://127.0.0.1:9/v1",
+        lm_studio_api_key="",
+        open_browser=False,
+    )
+    _seed_settings(db, settings)
+    assert db.setting_get("lm_studio_model") == "qwen/qwen3-vl-8b"
+    db.setting_set("lm_studio_model", "custom/other-model")
+    _seed_settings(db, settings)
+    assert db.setting_get("lm_studio_model") == "custom/other-model"
+
 
 def test_health_and_capabilities(client):
     health = client.get("/api/health")

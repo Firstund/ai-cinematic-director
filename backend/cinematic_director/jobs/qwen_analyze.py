@@ -20,33 +20,13 @@ class _Resolve:
         replay_id = ctx.payload.get("replay_id")
         if not isinstance(replay_id, str) or not replay_id:
             raise UserFacingError("어떤 리플레이를 분석할지 정해야 합니다.")
-        model = _model(ctx)
-        base_url = ctx.db.setting_get("lm_studio_base_url") or ""
-        api_key = ctx.db.setting_get("lm_studio_api_key") or ""
-        report = check_model(base_url, api_key, model, timeout=8)
-        if not report.get("reachable"):
-            raise UserFacingError("LM Studio 서버에 연결하지 못했습니다. Developer 서버를 켠 뒤 다시 실행하세요.")
-        if report.get("auth_ok") is False:
-            raise UserFacingError("LM Studio가 인증을 거절했습니다. 토큰을 확인하세요.")
-        if not report.get("model_listed"):
-            raise UserFacingError(
-                f"모델 '{model}' 가 LM Studio 목록에 없습니다. 설정의 모델 이름을 서버에 있는 id로 바꾸세요."
-            )
-        if not report.get("model_loaded"):
-            raise UserFacingError(f"모델 '{model}' 가 로드되어 있지 않습니다. LM Studio에서 로드한 뒤 다시 실행하세요.")
-        if report.get("model_vision") is False:
-            raise UserFacingError(f"모델 '{model}' 는 비전 모델이 아닙니다. Qwen3-VL 처럼 이미지를 받는 모델을 고르세요.")
-        context = context_budget(report)
-        ctx.log("info", f"모델 {model}, 컨텍스트 {context} 토큰으로 준비합니다. 영상 파일은 보내지 않습니다.")
-        if not report.get("model_context_exposed"):
-            ctx.log("info", "서버가 로드된 컨텍스트 길이를 알려주지 않아 Phase 0의 8192를 기준으로 프레임 수를 잡습니다.")
+        # The checkpoint must not freeze the model. The analyze step reads settings again.
+        target = current_lm_target(ctx)
+        _log_target(ctx, target)
         return {
             "replay_id": replay_id,
             "video_id": ctx.payload.get("video_id"),
             "section_ids": ctx.payload.get("section_ids"),
-            "model": model,
-            "base_url": report["base_url"],
-            "context_tokens": context,
         }
 
 
@@ -65,6 +45,8 @@ class _Analyze:
             ids = [part.strip() for part in section_ids.split(",") if part.strip()]
         else:
             raise UserFacingError("section_ids 형식이 잘못되었습니다.")
+        target = current_lm_target(ctx)
+        _log_target(ctx, target)
         return analyze_sections(
             ctx.db,
             workspace=ctx.workspace,
@@ -72,11 +54,11 @@ class _Analyze:
             replay_id=prepared["replay_id"],
             video_id=prepared.get("video_id"),
             section_ids=ids,
-            model=prepared["model"],
-            base_url=prepared["base_url"],
+            model=target["model"],
+            base_url=target["base_url"],
             api_key=ctx.db.setting_get("lm_studio_api_key") or "",
             timeout_s=DEFAULT_TIMEOUT_S,
-            context_tokens=int(prepared["context_tokens"]),
+            context_tokens=target["context_tokens"],
             cancel=ctx.cancelled,
             progress=lambda current, total, detail: ctx.report(current, total, detail),
             log=ctx.log,
@@ -96,14 +78,45 @@ class QwenAnalyzeJob:
         return [_Resolve(), _Analyze()]
 
 
-def _model(ctx) -> str:
-    chosen = ctx.payload.get("model")
-    if isinstance(chosen, str) and chosen.strip():
-        return chosen.strip()
+def current_lm_target(ctx) -> dict:
+    """Read the saved model id now. A checkpoint or job payload must not override it."""
     stored = ctx.db.setting_get("lm_studio_model")
-    if isinstance(stored, str) and stored.strip():
-        return stored.strip()
-    return DEFAULT_LM_MODEL
+    model = stored.strip() if isinstance(stored, str) and stored.strip() else DEFAULT_LM_MODEL
+    base_url = ctx.db.setting_get("lm_studio_base_url") or ""
+    api_key = ctx.db.setting_get("lm_studio_api_key") or ""
+    report = check_model(base_url, api_key, model, timeout=8)
+    if not report.get("reachable"):
+        raise UserFacingError("LM Studio 서버에 연결하지 못했습니다. Developer 서버를 켠 뒤 다시 실행하세요.")
+    if report.get("auth_ok") is False:
+        raise UserFacingError("LM Studio가 인증을 거절했습니다. 토큰을 확인하세요.")
+    if not report.get("resolved_model"):
+        listed = ", ".join(item["id"] for item in report.get("model_choices") or []) or "없음"
+        raise UserFacingError(
+            f"모델 '{model}' 를 서버 목록에서 고르지 못했습니다. 쓸 수 있는 모델: {listed}. "
+            "화면의 '이 모델 쓰기'로 저장한 뒤 이어서 실행하세요."
+        )
+    resolved = report["resolved_model"]
+    if not report.get("model_loaded"):
+        raise UserFacingError(f"모델 '{resolved}' 가 로드되어 있지 않습니다. LM Studio에서 로드한 뒤 다시 실행하세요.")
+    if report.get("model_vision") is False:
+        raise UserFacingError(f"모델 '{resolved}' 는 비전 모델이 아닙니다. Qwen3-VL 처럼 이미지를 받는 모델을 고르세요.")
+    return {
+        "model": resolved,
+        "configured_model": model,
+        "base_url": report["base_url"],
+        "context_tokens": context_budget(report),
+        "context_exposed": bool(report.get("model_context_exposed")),
+        "notes": list(report.get("notes") or []),
+    }
+
+
+def _log_target(ctx, target: dict) -> None:
+    for note in target["notes"]:
+        if "골랐습니다" in note or "그것을 씁니다" in note:
+            ctx.log("info", note)
+    ctx.log("info", f"모델 {target['model']}, 컨텍스트 {target['context_tokens']} 토큰으로 준비합니다. 영상 파일은 보내지 않습니다.")
+    if not target["context_exposed"]:
+        ctx.log("info", "서버가 로드된 컨텍스트 길이를 알려주지 않아 Phase 0의 8192를 기준으로 프레임 수를 잡습니다.")
 
 
 def _previous(ctx, step_name: str) -> dict:
