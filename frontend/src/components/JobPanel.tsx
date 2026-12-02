@@ -5,6 +5,9 @@ import type { Job, JobLog } from "../types";
 const JOB_LABEL: Record<string, string> = {
   replay_import: "리플레이 가져오기",
   replaystudio_extract: "리플레이 추출",
+  video_import: "분석 영상 가져오기",
+  ffmpeg_extract_frames: "프레임 뽑기",
+  analysis_replay: "분석용 리플레이",
   demo: "데모 작업",
 };
 

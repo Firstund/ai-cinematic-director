@@ -215,7 +215,115 @@ export type TimelineDocument = {
   sections: TimelineSection[];
 };
 
-export type FsEntry = { name: string; path: string; kind: "dir" | "mcpr" };
+export type FsEntry = { name: string; path: string; kind: "dir" | "mcpr" | "mp4" };
+
+export type VideoProbe = {
+  durationSec: number;
+  durationMs: number;
+  fps: number | null;
+  fpsSource: string | null;
+  width: number;
+  height: number;
+  codec: string | null;
+  formatName: string | null;
+  formatTags: Record<string, string>;
+  renderMetadata: null;
+  renderMetadataNote: string;
+};
+
+export type TimeMapping = {
+  format: string;
+  formatVersion: number;
+  notReplayModFormat: boolean;
+  note: string;
+  formula: string;
+  offsetMs: number;
+  speed: number;
+  method: string;
+  points: { videoMs: number; replayMs: number }[];
+  replayId: string | null;
+};
+
+export type AnalysisVideo = {
+  id: string;
+  projectId: string;
+  replayId: string | null;
+  jobId: string | null;
+  originalPath: string;
+  originalFilename: string;
+  copyPath: string;
+  sha256: string;
+  sizeBytes: number;
+  importedAt: string;
+  probe: VideoProbe;
+  mapping: TimeMapping | null;
+};
+
+export type SyncEvent = {
+  t: number;
+  kind: string;
+  label: string;
+  matchesLead: boolean;
+  deltaMs: number;
+  health: number | null;
+  food: number | null;
+  entityId: number | null;
+  source: string | null;
+};
+
+export type SyncSection = {
+  id: string;
+  startMs: number;
+  endMs: number;
+  label: string;
+  leadPlayerUuid: string | null;
+};
+
+export type SyncLookup = {
+  videoId: string;
+  replayId: string | null;
+  projectId: string;
+  videoTimeMs: number;
+  replayTimeMs: number;
+  replayDurationMs: number | null;
+  videoDurationMs: number;
+  replayInRange: boolean;
+  mediaUrl: string;
+  mapping: {
+    offsetMs: number;
+    speed: number;
+    method: string;
+    formula: string | null;
+    note: string | null;
+  };
+  frame: {
+    index: number;
+    file: string;
+    url: string;
+    videoTimeMs: number;
+    replayTimeMs: number;
+    width: number | null;
+    height: number | null;
+  } | null;
+  lead: { uuid: string; name: string | null; entityId: number | null; role: string | null; isRecorder: boolean } | null;
+  position: {
+    t: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number | null;
+    pitch: number | null;
+    headYaw: number | null;
+    source: string | null;
+    sampleAgeMs: number;
+  } | null;
+  positionNote: string;
+  events: SyncEvent[];
+  eventWindowMs: number;
+  section: SyncSection | null;
+  sectionEventCounts: Record<string, number>;
+  sections: SyncSection[];
+};
 
 export type FsListing = {
   path: string;

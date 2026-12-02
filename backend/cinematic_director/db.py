@@ -113,6 +113,61 @@ CREATE TABLE IF NOT EXISTS timeline_sections (
 
 CREATE INDEX IF NOT EXISTS idx_extractions_replay ON extractions(project_id, replay_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_sections_replay ON timeline_sections(project_id, replay_id, start_ms);
+
+CREATE TABLE IF NOT EXISTS videos (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    replay_id TEXT,
+    job_id TEXT,
+    original_path TEXT NOT NULL,
+    entered_path TEXT NOT NULL,
+    original_filename TEXT NOT NULL,
+    copy_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    imported_at TEXT NOT NULL,
+    probe_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS time_mappings (
+    video_id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    replay_id TEXT,
+    offset_ms REAL NOT NULL,
+    speed REAL NOT NULL,
+    method TEXT NOT NULL,
+    points_json TEXT NOT NULL,
+    document_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS frame_sets (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    job_id TEXT,
+    manifest_path TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS analysis_replays (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    replay_id TEXT NOT NULL,
+    job_id TEXT,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    source_sha256 TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_videos_project ON videos(project_id, imported_at);
+CREATE INDEX IF NOT EXISTS idx_analysis_project ON analysis_replays(project_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_frames_video ON frame_sets(project_id, video_id, created_at);
 """
 
 
@@ -593,6 +648,170 @@ class Database:
                 conn.close()
         return {"id": log_id, "level": level, "message": message, "created_at": now}
 
+    def video_upsert(self, record: dict[str, Any]) -> None:
+        self._write(
+            """
+            INSERT INTO videos(
+                id, project_id, replay_id, job_id, original_path, entered_path, original_filename,
+                copy_path, sha256, size_bytes, imported_at, probe_json
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                replay_id = excluded.replay_id,
+                job_id = excluded.job_id,
+                original_path = excluded.original_path,
+                entered_path = excluded.entered_path,
+                original_filename = excluded.original_filename,
+                copy_path = excluded.copy_path,
+                sha256 = excluded.sha256,
+                size_bytes = excluded.size_bytes,
+                imported_at = excluded.imported_at,
+                probe_json = excluded.probe_json
+            """,
+            (
+                record["id"],
+                record["project_id"],
+                record.get("replay_id"),
+                record.get("job_id"),
+                record["original_path"],
+                record["entered_path"],
+                record["original_filename"],
+                record["copy_path"],
+                record["sha256"],
+                record["size_bytes"],
+                utcnow(),
+                json.dumps(record["probe"], ensure_ascii=False),
+            ),
+        )
+
+    def video_list(self, project_id: str) -> list[dict[str, Any]]:
+        rows = self._read(
+            "SELECT * FROM videos WHERE project_id = ? ORDER BY imported_at DESC",
+            (project_id,),
+        )
+        return [_video(row) for row in rows]
+
+    def video_get(self, video_id: str) -> dict[str, Any] | None:
+        rows = self._read("SELECT * FROM videos WHERE id = ?", (video_id,))
+        return _video(rows[0]) if rows else None
+
+    def mapping_upsert(self, video_id: str, project_id: str, document: dict[str, Any]) -> None:
+        self._write(
+            """
+            INSERT INTO time_mappings(
+                video_id, id, project_id, replay_id, offset_ms, speed, method, points_json, document_json, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(video_id) DO UPDATE SET
+                replay_id = excluded.replay_id,
+                offset_ms = excluded.offset_ms,
+                speed = excluded.speed,
+                method = excluded.method,
+                points_json = excluded.points_json,
+                document_json = excluded.document_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                video_id,
+                document.get("id") or new_id(),
+                project_id,
+                document.get("replayId"),
+                float(document.get("offsetMs") or 0),
+                float(document.get("speed") or 1),
+                str(document.get("method") or "default"),
+                json.dumps(document.get("points") or [], ensure_ascii=False),
+                json.dumps(document, ensure_ascii=False),
+                utcnow(),
+            ),
+        )
+
+    def mapping_get(self, video_id: str) -> dict[str, Any] | None:
+        rows = self._read("SELECT document_json FROM time_mappings WHERE video_id = ?", (video_id,))
+        if not rows:
+            return None
+        return json.loads(rows[0]["document_json"])
+
+    def frame_set_insert(
+        self,
+        frame_set_id: str,
+        project_id: str,
+        video_id: str,
+        job_id: str | None,
+        manifest_path: str,
+    ) -> None:
+        self._write(
+            """
+            INSERT INTO frame_sets(id, project_id, video_id, job_id, manifest_path, created_at)
+            VALUES(?, ?, ?, ?, ?, ?)
+            """,
+            (frame_set_id, project_id, video_id, job_id, manifest_path, utcnow()),
+        )
+
+    def analysis_insert(
+        self,
+        export_id: str,
+        project_id: str,
+        replay_id: str,
+        job_id: str | None,
+        path: str,
+        sha256: str,
+        size_bytes: int,
+        source_sha256: str,
+        options: dict[str, Any],
+        summary: dict[str, Any],
+    ) -> None:
+        self._write(
+            """
+            INSERT INTO analysis_replays(
+                id, project_id, replay_id, job_id, path, sha256, size_bytes,
+                source_sha256, options_json, summary_json, created_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                export_id,
+                project_id,
+                replay_id,
+                job_id,
+                path,
+                sha256,
+                size_bytes,
+                source_sha256,
+                json.dumps(options, ensure_ascii=False),
+                json.dumps(summary, ensure_ascii=False),
+                utcnow(),
+            ),
+        )
+
+    def analysis_list(self, project_id: str) -> list[dict[str, Any]]:
+        rows = self._read(
+            "SELECT * FROM analysis_replays WHERE project_id = ? ORDER BY created_at DESC",
+            (project_id,),
+        )
+        return [_analysis(row) for row in rows]
+
+    def analysis_get(self, export_id: str) -> dict[str, Any] | None:
+        rows = self._read("SELECT * FROM analysis_replays WHERE id = ?", (export_id,))
+        return _analysis(rows[0]) if rows else None
+
+    def frame_set_latest(self, project_id: str, video_id: str) -> dict[str, Any] | None:
+        rows = self._read(
+            """
+            SELECT * FROM frame_sets
+            WHERE project_id = ? AND video_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (project_id, video_id),
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        return {
+            "id": row["id"],
+            "project_id": row["project_id"],
+            "video_id": row["video_id"],
+            "job_id": row["job_id"],
+            "manifest_path": row["manifest_path"],
+            "created_at": row["created_at"],
+        }
+
     def logs(self, job_id: str, limit: int = 200) -> list[dict[str, Any]]:
         rows = self._read(
             """
@@ -640,6 +859,39 @@ def _section(row: sqlite3.Row) -> dict[str, Any]:
         "lead_player_uuid": row["lead_player_uuid"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+    }
+
+
+def _analysis(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "project_id": row["project_id"],
+        "replay_id": row["replay_id"],
+        "job_id": row["job_id"],
+        "path": row["path"],
+        "sha256": row["sha256"],
+        "size_bytes": row["size_bytes"],
+        "source_sha256": row["source_sha256"],
+        "options": json.loads(row["options_json"]),
+        "summary": json.loads(row["summary_json"]),
+        "created_at": row["created_at"],
+    }
+
+
+def _video(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "project_id": row["project_id"],
+        "replay_id": row["replay_id"],
+        "job_id": row["job_id"],
+        "original_path": row["original_path"],
+        "entered_path": row["entered_path"],
+        "original_filename": row["original_filename"],
+        "copy_path": row["copy_path"],
+        "sha256": row["sha256"],
+        "size_bytes": row["size_bytes"],
+        "imported_at": row["imported_at"],
+        "probe": json.loads(row["probe_json"]),
     }
 
 

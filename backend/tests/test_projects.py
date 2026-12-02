@@ -10,7 +10,9 @@ def test_health_and_capabilities(client):
     assert types["demo"] is True
     assert types["replay_import"] is True
     assert types["replaystudio_extract"] is True
-    assert types["ffmpeg_extract_frames"] is False
+    assert types["video_import"] is True
+    assert types["ffmpeg_extract_frames"] is True
+    assert types["analysis_replay"] is True
     assert types["qwen_analyze_frames"] is False
 
 
