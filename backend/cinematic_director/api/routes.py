@@ -312,6 +312,27 @@ def register_routes(app: FastAPI) -> None:
         _require_replay(request, project_id, body.replay_id)
         return _enqueue(request, project_id, "segment_fused", {"replay_id": body.replay_id})
 
+    @app.post("/api/projects/{project_id}/events/refine-job", status_code=202)
+    def refine_events_job(project_id: str, body: SegmentBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return _enqueue(request, project_id, "event_refine", {"replay_id": body.replay_id})
+
+    @app.get("/api/projects/{project_id}/events/refinement")
+    def get_refinement(project_id: str, request: Request, replay_id: str):
+        project = _require_project(request, project_id)
+        replay = _require_replay(request, project_id, replay_id)
+        return _refinement_view(request, project, replay)
+
+    @app.post("/api/projects/{project_id}/events/refinement/revert")
+    def revert_events(project_id: str, body: SegmentBody, request: Request):
+        project = _require_project(request, project_id)
+        replay = _require_replay(request, project_id, body.replay_id)
+        from cinematic_director.event_refine import revert_refinement
+
+        revert_refinement(Path(project["workspace_dir"]), replay["id"])
+        return _refinement_view(request, project, replay)
+
     @app.get("/api/projects/{project_id}/timeline/resets")
     def timeline_resets(project_id: str, request: Request, replay_id: str):
         _require_project(request, project_id)
@@ -521,6 +542,28 @@ def _require_project(request: Request, project_id: str) -> dict[str, Any]:
     if project is None:
         raise UserFacingError("프로젝트를 찾지 못했습니다.", status_code=404, code="not_found")
     return project
+
+
+def _refinement_view(request: Request, project: dict[str, Any], replay: dict[str, Any]) -> dict[str, Any]:
+    from cinematic_director.event_refine import list_versions, load_current, public_event
+
+    extraction = request.app.state.db.extraction_latest(project["id"], replay["id"])
+    sha = None if extraction is None else (extraction.get("summary") or {}).get("inputSha256")
+    workspace = Path(project["workspace_dir"])
+    current = load_current(workspace, replay["id"], sha)
+    raw = load_current(workspace, replay["id"], None)
+    stale = raw is not None and current is None and sha is not None and raw.get("extractionSha") not in {None, sha}
+    events = [public_event(item) for item in (current or {}).get("events") or []]
+    return {
+        "active": current is not None,
+        "stale": stale,
+        "version": None if current is None else current.get("version"),
+        "versions": list_versions(workspace, replay["id"]),
+        "notice": None if current is None else current.get("notice"),
+        "model": None if current is None else current.get("model"),
+        "droppedNoise": 0 if current is None else current.get("droppedNoise") or 0,
+        "events": events,
+    }
 
 
 def _segment_settings(db) -> dict[str, Any]:

@@ -110,6 +110,11 @@ class _Handler(BaseHTTPRequestHandler):
         name = ((raw.get("response_format") or {}).get("json_schema") or {}).get("name")
         if self.server.bad and name == "boundary_judgement":  # type: ignore[attr-defined]
             content = "{"
+        elif name == "event_judgement":
+            content = json.dumps(
+                {"keep": True, "t_ms": 8000, "kind": "idle", "reason": "화면이 멈춰 있습니다.", "confidence": 0.61},
+                ensure_ascii=False,
+            )
         else:
             content = json.dumps({"is_boundary": True, "reason": "색이 바뀝니다.", "label": "explore"}, ensure_ascii=False)
         self._send(200, {"choices": [{"message": {"content": content}}]})
@@ -328,13 +333,13 @@ def test_job_asks_the_mock_about_an_ambiguous_visual_cut(client, tmp_path, monke
         ).json()
         finished = wait_job(client, started["id"], timeout=20)
         assert finished["status"] == "succeeded", finished
-        assert "모델" in finished["result"]["notice"]
-        assert server.posts
-        assert "boundary_judgement" in json.dumps(server.posts)
+        sent = json.dumps(server.posts)
+        assert "event_judgement" in sent
         timeline = client.get(f"/api/projects/{project['id']}/timeline", params={"replay_id": replay["id"]}).json()
-        boundaries = [item for section in timeline["sections"] for item in section.get("boundaries") or []]
-        assert any("ai" in (item.get("sources") or []) for item in boundaries)
         assert any(section["source"] == "fused" for section in timeline["sections"])
+        refined = client.get(f"/api/projects/{project['id']}/events/refinement", params={"replay_id": replay["id"]}).json()
+        assert refined["active"] is True
+        assert any("ai" in (item.get("provenance") or []) for item in refined["events"])
         assert source.read_bytes() == before
     finally:
         server.shutdown()

@@ -328,19 +328,27 @@ export function VideoSyncPanel({
               </div>
               <div>
                 <h3>근처 사건</h3>
-                {sync && sync.events.length === 0 ? <p className="muted">이 시각 근처의 체력, 피격, 사망이 없습니다.</p> : null}
+                {sync && sync.events.length === 0 ? (
+                  <p className="muted">
+                    {sync.eventsRefined
+                      ? "이 시각 근처의 다듬은 사건이 없습니다."
+                      : "이 시각 근처의 체력, 피격, 사망이 없습니다."}
+                  </p>
+                ) : null}
                 <ul className="event-list">
                   {(sync?.events ?? []).map((item) => (
-                    <li key={`${item.kind}-${item.t}-${item.entityId ?? "x"}`}>
+                    <li key={`${item.kind}-${item.t}-${item.entityId ?? "x"}-${item.reason ?? ""}`}>
                       <span>{item.label}</span>
                       <span className="muted">{secondsText(item.t)}</span>
+                      {item.source ? <span>{item.source}</span> : item.matchesLead ? <span>리드</span> : <span className="muted">다른 대상</span>}
+                      {item.confidence != null ? <span className="muted">{item.confidence.toFixed(2)}</span> : null}
                       {item.health != null ? (
                         <span>
                           {item.health}
                           {item.food != null ? ` · 허기 ${item.food}` : ""}
                         </span>
                       ) : null}
-                      {item.matchesLead ? <span>리드</span> : <span className="muted">다른 대상</span>}
+                      {item.reason ? <span className="muted small">{item.reason}</span> : null}
                     </li>
                   ))}
                 </ul>

@@ -162,6 +162,23 @@ def main(argv: list[str] | None = None) -> int:
     timeline_restore.add_argument("--version", type=int, default=None)
     timeline_restore.set_defaults(func=_timeline_restore)
 
+    events = sub.add_parser("events", help="분석 프레임이 있으면 기록 사건을 화면과 맞춰 다듬습니다.")
+    events_sub = events.add_subparsers(dest="events_cmd", required=True)
+    events_show = events_sub.add_parser("show")
+    events_show.add_argument("project_id")
+    events_show.add_argument("--replay", required=True)
+    events_show.set_defaults(func=_events_show)
+    events_refine = events_sub.add_parser("refine", help="영상과 함께 사건을 다시 추출합니다. 원본 기록은 유지합니다.")
+    events_refine.add_argument("project_id")
+    events_refine.add_argument("--replay", required=True)
+    events_refine.add_argument("--wait", action="store_true")
+    events_refine.add_argument("--timeout", type=float, default=None)
+    events_refine.set_defaults(func=_events_refine)
+    events_revert = events_sub.add_parser("revert", help="다듬은 사건을 끄고 기록 사건만 다시 씁니다.")
+    events_revert.add_argument("project_id")
+    events_revert.add_argument("--replay", required=True)
+    events_revert.set_defaults(func=_events_revert)
+
     segment = sub.add_parser("segment", help="게임 기록과 화면 변화로 사건 구간을 나눕니다. 잠긴 구간은 유지합니다.")
     segment.add_argument("project_id")
     segment.add_argument("--replay", required=True)
@@ -807,6 +824,42 @@ def _timeline_restore(args: argparse.Namespace) -> int:
         payload,
         [f"백업 v{payload.get('backupVersion')} 을 되돌렸습니다. 구간 {payload.get('restoredSections')}개."],
     )
+
+
+def _events_show(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "GET",
+        f"/api/projects/{args.project_id}/events/refinement?replay_id={args.replay}",
+    )
+    lines = [payload.get("notice") or "다듬은 사건이 없습니다. 기록 사건을 그대로 씁니다."]
+    for item in payload.get("events") or []:
+        lines.append(
+            f"{item.get('t')}ms {item.get('label')} {item.get('provenanceLabel')} {item.get('confidence')} {item.get('reason')}"
+        )
+    return _emit(args, payload, lines)
+
+
+def _events_refine(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/events/refine-job",
+        {"replay_id": args.replay},
+    )
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"사건 다듬기를 시작했습니다. {payload['id']}"])
+
+
+def _events_revert(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/events/refinement/revert",
+        {"replay_id": args.replay},
+    )
+    return _emit(args, payload, ["다듬은 사건을 껐습니다. 기록 사건을 그대로 씁니다. 저장본은 폴더에 남아 있습니다."])
 
 
 def _segment(args: argparse.Namespace) -> int:

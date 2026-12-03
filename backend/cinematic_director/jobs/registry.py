@@ -25,6 +25,7 @@ from cinematic_director.jobs.demo import DemoJob
 from cinematic_director.jobs.frame_sample import FrameSampleJob
 from cinematic_director.jobs.qwen_analyze import QwenAnalyzeJob
 from cinematic_director.jobs.replay_extract import ReplayExtractJob
+from cinematic_director.jobs.event_refine import EventRefineJob
 from cinematic_director.jobs.segment_fused import SegmentFusedJob
 from cinematic_director.jobs.replay_import import ReplayImportJob
 from cinematic_director.jobs.video_import import VideoImportJob
@@ -38,6 +39,7 @@ JOBS: dict[str, object] = {
     "analysis_replay": AnalysisReplayJob(),
     "qwen_analyze_frames": QwenAnalyzeJob(),
     "segment_fused": SegmentFusedJob(),
+    "event_refine": EventRefineJob(),
 }
 
 # Not callable. Descriptions are for the UI and for Codex, not a claim that

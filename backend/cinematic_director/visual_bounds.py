@@ -19,34 +19,50 @@ PIXELS = EDGE * EDGE
 CHANNELS = 3
 BINS = 8
 RAW_BYTES = PIXELS * CHANNELS
+WIDE_W = 64
+WIDE_H = 36
+WIDE_BYTES = WIDE_W * WIDE_H * CHANNELS
 
 # A difference of about this size is a noticeable color change on 16x16 samples.
 CHANGE_DIFF = 0.28
 STATIC_DIFF = 0.05
 STATIC_MIN_MS = 8_000
 BRIGHTNESS_JUMP = 0.18
+MOTION_JUMP = 0.16
 
 
 def histogram_distance(left: bytes, right: bytes) -> float:
     """Return 0 when the colors match and at most 1 when they do not."""
-    if len(left) != RAW_BYTES or len(right) != RAW_BYTES:
+    if len(left) != len(right) or len(left) % CHANNELS != 0 or not left:
         return 0.0
+    pixels = len(left) // CHANNELS
     first = _histogram(left)
     second = _histogram(right)
     total = 0
     for channel in range(CHANNELS):
         base = channel * BINS
         total += sum(abs(first[base + index] - second[base + index]) for index in range(BINS))
-    return total / (CHANNELS * 2 * PIXELS)
+    return total / (CHANNELS * 2 * pixels)
 
 
 def brightness(rgb: bytes) -> float:
-    if len(rgb) != RAW_BYTES:
+    if len(rgb) % CHANNELS != 0 or not rgb:
         return 0.0
+    pixels = len(rgb) // CHANNELS
     total = 0.0
     for index in range(0, len(rgb), 3):
         total += 0.2126 * rgb[index] + 0.7152 * rgb[index + 1] + 0.0722 * rgb[index + 2]
-    return total / PIXELS / 255.0
+    return total / pixels / 255.0
+
+
+def motion_magnitude(left: bytes, right: bytes) -> float:
+    """Mean absolute pixel change, 0 when the frames match and 1 when every channel flips."""
+    if len(left) != len(right) or not left:
+        return 0.0
+    total = 0
+    for before, after in zip(left, right):
+        total += abs(before - after)
+    return total / len(left) / 255.0
 
 
 def visual_candidates(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -58,9 +74,15 @@ def visual_candidates(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
         moment = int(sample["replay_ms"])
         diff = float(sample.get("diff") or 0)
         bright = abs(float(sample.get("brightness_delta") or 0))
-        if diff >= CHANGE_DIFF or bright >= BRIGHTNESS_JUMP:
-            score = min(1.0, max(diff, bright))
-            reason = "화면 색이 갑자기 바뀌었습니다." if diff >= bright else "화면 밝기가 갑자기 바뀌었습니다."
+        motion = float(sample.get("motion") or 0)
+        if diff >= CHANGE_DIFF or bright >= BRIGHTNESS_JUMP or motion >= MOTION_JUMP:
+            score = min(1.0, max(diff, bright, motion))
+            if motion >= diff and motion >= bright:
+                reason = "화면이 크게 움직였습니다."
+            elif diff >= bright:
+                reason = "화면 색이 갑자기 바뀌었습니다."
+            else:
+                reason = "화면 밝기가 갑자기 바뀌었습니다."
             candidates.append(
                 {
                     "t_ms": moment,
@@ -89,16 +111,35 @@ def visual_candidates(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def score_frames(frames: list[dict[str, Any]], ffmpeg: str | None) -> list[dict[str, Any]] | None:
     """Return replay-time samples with diff and brightness_delta, or None if frames cannot be read."""
+    return _score(frames, ffmpeg, scale=f"{EDGE}:{EDGE}", frame_bytes=RAW_BYTES, motion=False)
+
+
+def score_detail(frames: list[dict[str, Any]], ffmpeg: str | None) -> list[dict[str, Any]] | None:
+    """64x36 samples with color difference, brightness, and frame-difference motion.
+
+    This is a stronger cheap signal than 16x16, still not a scene understanding.
+    """
+    return _score(frames, ffmpeg, scale=f"{WIDE_W}:{WIDE_H}", frame_bytes=WIDE_BYTES, motion=True)
+
+
+def _score(
+    frames: list[dict[str, Any]],
+    ffmpeg: str | None,
+    *,
+    scale: str,
+    frame_bytes: int,
+    motion: bool,
+) -> list[dict[str, Any]] | None:
     picked = _stride(frames, 600)
     if len(picked) < 2 or not ffmpeg:
         return None
-    raw = _decode(picked, ffmpeg)
+    raw = _decode(picked, ffmpeg, scale=scale, frame_bytes=frame_bytes)
     if raw is None or len(raw) != len(picked):
         return None
     samples = []
     previous_rgb = raw[0]
     previous_bright = brightness(previous_rgb)
-    samples.append({"replay_ms": int(picked[0]["replayTimeMs"]), "diff": 0.0, "brightness_delta": 0.0})
+    samples.append({"replay_ms": int(picked[0]["replayTimeMs"]), "diff": 0.0, "brightness_delta": 0.0, "motion": 0.0})
     for frame, rgb in zip(picked[1:], raw[1:]):
         current = brightness(rgb)
         samples.append(
@@ -106,6 +147,7 @@ def score_frames(frames: list[dict[str, Any]], ffmpeg: str | None) -> list[dict[
                 "replay_ms": int(frame["replayTimeMs"]),
                 "diff": round(histogram_distance(previous_rgb, rgb), 4),
                 "brightness_delta": round(current - previous_bright, 4),
+                "motion": round(motion_magnitude(previous_rgb, rgb), 4) if motion else 0.0,
             }
         )
         previous_rgb = rgb
@@ -143,7 +185,7 @@ def _stride(frames: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
     return ordered[::step]
 
 
-def _decode(frames: list[dict[str, Any]], ffmpeg: str) -> list[bytes] | None:
+def _decode(frames: list[dict[str, Any]], ffmpeg: str, *, scale: str = "16:16", frame_bytes: int = RAW_BYTES) -> list[bytes] | None:
     """Read one RGB sample per frame. A numbered image sequence keeps the count exact."""
     try:
         with tempfile.TemporaryDirectory(prefix="visual-frames-") as folder:
@@ -165,7 +207,7 @@ def _decode(frames: list[dict[str, Any]], ffmpeg: str) -> list[bytes] | None:
                     "-frames:v",
                     str(len(frames)),
                     "-vf",
-                    f"scale={EDGE}:{EDGE},format=rgb24",
+                    f"scale={scale},format=rgb24",
                     "-f",
                     "rawvideo",
                     "-",
@@ -179,10 +221,10 @@ def _decode(frames: list[dict[str, Any]], ffmpeg: str) -> list[bytes] | None:
     if completed.returncode != 0:
         return None
     blob = completed.stdout
-    count = len(blob) // RAW_BYTES
+    count = len(blob) // frame_bytes
     if count != len(frames):
         return None
-    return [blob[index * RAW_BYTES : (index + 1) * RAW_BYTES] for index in range(count)]
+    return [blob[index * frame_bytes : (index + 1) * frame_bytes] for index in range(count)]
 
 
 def _link_frame(source: Path, dest: Path) -> None:

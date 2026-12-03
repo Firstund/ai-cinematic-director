@@ -237,11 +237,37 @@ def run_fused_segmentation(
     if extraction is None:
         raise UserFacingError("아직 추출 결과가 없습니다. 먼저 플레이어와 사건을 추출하세요.", code="no_extraction")
     world = load_world(Path(extraction["output_dir"]))
+    frames = _load_frames(db, project_id, replay_id)
+    sha = (extraction.get("summary") or {}).get("inputSha256")
+    from cinematic_director.event_refine import extra_candidates, load_current, overlay_world, run_event_refinement
+
+    refined = load_current(workspace, replay_id, sha)
+    if frames and refined is None:
+        log("info", "다듬은 사건이 없어, 구간을 나누기 전에 영상과 함께 사건을 다듬습니다.")
+        progress(1, 5, "영상과 함께 사건을 먼저 다듬습니다.")
+        run_event_refinement(
+            workspace=workspace,
+            extraction_dir=Path(extraction["output_dir"]),
+            extraction_sha=sha,
+            replay_id=replay_id,
+            frames=frames,
+            ffmpeg=ffmpeg,
+            tolerance_ms=int(settings["tolerance_ms"]),
+            use_ai=bool(settings["use_ai"]),
+            lm_ready=lm_ready,
+            cancel=cancel,
+            progress=progress,
+            log=log,
+        )
+        refined = load_current(workspace, replay_id, sha)
+    if refined:
+        world = overlay_world(world, refined)
+        log("info", "구간 나누기는 다듬은 사건을 사용합니다. 원본 events.jsonl 은 바꾸지 않았습니다.")
     progress(1, 5, "게임 기록에서 경계 후보를 모읍니다.")
     rule_segments = segment_world(world)
     deaths = [((event.t // 1000) + 1) * 1000 for event in world.events if event.kind == "death" and event.t > 0]
     events = event_candidates(rule_segments, deaths)
-    frames = _load_frames(db, project_id, replay_id)
+    events.extend(extra_candidates(refined))
     notice = NOTICE_EVENTS
     fusion_name = "events-only"
     visuals: list[dict[str, Any]] = []

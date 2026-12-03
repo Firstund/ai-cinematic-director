@@ -206,6 +206,14 @@ def register_media_routes(app: FastAPI) -> None:
             recorder = summary.get("recorder")
             duration_ms = int((summary.get("timeModel") or {}).get("durationMs") or 0)
             extraction_dir = Path(extraction["output_dir"])
+        refined = None
+        if replay is not None:
+            from cinematic_director.event_refine import load_current
+
+            sha = None if extraction is None else (extraction.get("summary") or {}).get("inputSha256")
+            current = load_current(Path(project["workspace_dir"]), replay["id"], sha)
+            if current is not None:
+                refined = list(current.get("events") or [])
         document = lookup(
             video_time_ms_value=video_time_ms,
             replay_time_ms_value=replay_time_ms,
@@ -218,7 +226,9 @@ def register_media_routes(app: FastAPI) -> None:
             recorder=recorder,
             duration_ms=duration_ms,
             window_ms=window_ms,
+            refined_events=refined,
         )
+        document["eventsRefined"] = refined is not None
         document["videoId"] = video["id"]
         document["replayId"] = None if replay is None else replay["id"]
         document["projectId"] = project_id

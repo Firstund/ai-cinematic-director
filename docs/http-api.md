@@ -52,6 +52,7 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 - `PUT /api/settings` 에 `lm_studio_model` 을 넣을 수 있습니다. 생략하면 기존 모델 id를 유지합니다. 기본은 `qwen/qwen3-vl-8b` 입니다. 예전 기본값 `qwen/qwen3-vl` 은 다음 시작 때 새 기본값으로 바꿉니다. 분석 작업은 체크포인트에 적힌 id가 아니라, 실행 순간에 저장된 id를 읽습니다.
 - `GET /api/lmstudio/status` 는 연결 상태에 `configured_model`, `model_listed`, `model_loaded` 를 더합니다.
 - `POST /api/lmstudio/test` 는 저장한 모델에 짧은 문장만 보냅니다. 장면 품질을 재지 않습니다. `{ok, detail, reply}` 를 돌려줍니다.
+- `POST /api/projects/{id}/events/refine-job` 는 프레임이 있을 때 기록 사건을 화면과 맞춰 다듬는 작업을 시작합니다. `GET /api/projects/{id}/events/refinement?replay_id=` 가 현재 버전을 보여주고, `POST .../events/refinement/revert` 는 다듬기를 끄고 기록 사건으로 돌아갑니다. `events.jsonl` 은 바꾸지 않습니다. 다듬은 사건이 없으면 `POST .../timeline/segment-job` 이 프레임이 있을 때 나누기 전에 같은 다듬기를 먼저 실행합니다.
 - `POST /api/projects/{id}/timeline/segment` body `{"replay_id": "..."}` 는 규칙으로 구간을 나눕니다. 잠긴 구간은 유지합니다. 화면에서 누르는 **사건으로 나누기**는 `POST /api/projects/{id}/timeline/segment-job` 입니다. 이 작업은 게임 기록 후보와 프레임의 화면 변화를 합치고, 애매한 경계만 LM Studio에 확인합니다. 영상이 없거나 모델을 쓸 수 없으면 그 이유를 결과에 적고 가능한 범위만 나눕니다. 가중치는 `GET/PUT /api/settings`의 `segment_event_weight`, `segment_visual_weight`, `segment_min_ms`, `segment_tolerance_ms`, `segment_use_ai`입니다.
 - `POST /api/projects/{id}/timeline/reset` 는 그 리플레이의 구간, AI 분석, 경계 제안을 모두 지우고 처음의 `전체` 구간만 다시 만듭니다. 지우기 전에 `section-resets/<replay_id>/vNNN.json` 백업을 남깁니다. 원본 `.mcpr`, 추출 폴더, 영상, 프레임은 건드리지 않습니다. `POST .../timeline/restore` 가 최근 백업을 되돌립니다.
 - `POST /api/projects/{id}/analyze` body `{"replay_id", "video_id"?, "section_ids"?}` 는 `qwen_analyze_frames` 작업을 시작합니다.

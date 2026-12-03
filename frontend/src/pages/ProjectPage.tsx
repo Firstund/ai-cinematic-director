@@ -224,6 +224,12 @@ export function ProjectPage({ projectId }: { projectId: string }) {
             projectId={projectId}
             replayId={selectedReplay}
             refreshKey={`${boardKey}`}
+            onJob={(jobId) => {
+              setSelectedJob(jobId);
+              reload()
+                .then(() => setSelectedJob(jobId))
+                .catch((exc: unknown) => setError(messageOf(exc)));
+            }}
             onExtract={async () => {
               setError(null);
               try {
@@ -397,6 +403,7 @@ const JOB_LABEL: Record<string, string> = {
   analysis_replay: "분석 렌더",
   qwen_analyze_frames: "AI 분석",
   segment_fused: "구간 나누기",
+  event_refine: "사건 다듬기",
   demo: "데모",
 };
 

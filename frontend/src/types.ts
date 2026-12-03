@@ -351,6 +351,38 @@ export type SyncEvent = {
   food: number | null;
   entityId: number | null;
   source: string | null;
+  provenance?: string[];
+  confidence?: number | null;
+  reason?: string | null;
+  visuallyConfirmed?: boolean;
+  fallback?: string | null;
+};
+
+export type RefinedEvent = {
+  id: string;
+  t: number;
+  kind: string;
+  label: string;
+  provenance: string[];
+  provenanceLabel: string;
+  confidence: number;
+  reason: string;
+  visuallyConfirmed: boolean;
+  recordRef: string | null;
+  recordKind: string | null;
+  fallback: string | null;
+  tRecord: number | null;
+};
+
+export type EventRefinement = {
+  active: boolean;
+  stale: boolean;
+  version: number | null;
+  versions: number[];
+  notice: string | null;
+  model: string | null;
+  droppedNoise: number;
+  events: RefinedEvent[];
 };
 
 export type SyncSection = {
@@ -401,6 +433,7 @@ export type SyncLookup = {
   } | null;
   positionNote: string;
   events: SyncEvent[];
+  eventsRefined?: boolean;
   eventWindowMs: number;
   section: SyncSection | null;
   sectionEventCounts: Record<string, number>;
