@@ -39,6 +39,7 @@ def lookup(
     recorder: dict[str, Any] | None,
     duration_ms: int | None,
     window_ms: int = NEARBY_MS,
+    refined_events: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     offset = float(mapping.get("offsetMs") or 0)
     speed = float(mapping.get("speed") or 1)
@@ -64,13 +65,16 @@ def lookup(
     section_counts: dict[str, int] = {}
     if extraction_dir is not None:
         position, position_note = _position(extraction_dir, lead, replay_ms)
-        events, section_counts = _events(
-            extraction_dir,
-            lead,
-            replay_ms,
-            section,
-            window_ms,
-        )
+        if refined_events is not None:
+            events, section_counts = _refined_nearby(refined_events, replay_ms, section, window_ms)
+        else:
+            events, section_counts = _events(
+                extraction_dir,
+                lead,
+                replay_ms,
+                section,
+                window_ms,
+            )
     return {
         "format": "ai-cinematic-director.sync-lookup",
         "formatVersion": 1,
@@ -180,6 +184,48 @@ def _position(folder: Path, lead: dict[str, Any] | None, replay_ms: int) -> tupl
         "sampleAgeMs": age,
     }
     return kept, note
+
+
+def _refined_nearby(
+    refined: list[dict[str, Any]],
+    replay_ms: int,
+    section: dict[str, Any] | None,
+    window_ms: int,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    from cinematic_director.event_refine import public_event
+
+    start = int(section["start_ms"]) if section else None
+    end = int(section["end_ms"]) if section else None
+    nearby: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for item in refined:
+        stamp = int(item.get("t") or 0)
+        public = public_event(item)
+        kind = str(public.get("kind") or "")
+        if start is not None and end is not None and start <= stamp < end:
+            counts[kind] = counts.get(kind, 0) + 1
+        if abs(stamp - replay_ms) > window_ms:
+            continue
+        nearby.append(
+            {
+                "t": stamp,
+                "kind": kind,
+                "label": public.get("label") or kind,
+                "matchesLead": True,
+                "deltaMs": stamp - replay_ms,
+                "health": None,
+                "food": None,
+                "entityId": item.get("entityId"),
+                "source": public.get("provenanceLabel"),
+                "provenance": public.get("provenance") or [],
+                "confidence": public.get("confidence"),
+                "reason": public.get("reason"),
+                "visuallyConfirmed": public.get("visuallyConfirmed"),
+                "fallback": public.get("fallback"),
+            }
+        )
+    nearby.sort(key=lambda item: (abs(item["deltaMs"]), item["t"]))
+    return nearby[:24], counts
 
 
 def _events(

@@ -88,7 +88,17 @@ def ensure_default_section(db: Database, project_id: str, replay_id: str, summar
         return
     recorder = _recorder(summary.get("players") or [])
     lead = recorder["uuid"] if recorder else None
-    db.section_insert(new_id(), project_id, replay_id, 0, duration, "전체", lead)
+    db.section_insert(
+        new_id(),
+        project_id,
+        replay_id,
+        0,
+        duration,
+        "전체",
+        lead,
+        source="default",
+        locked=0,
+    )
 
 
 def timeline_document(db: Database, project_id: str, replay_id: str) -> dict[str, Any]:
@@ -155,11 +165,24 @@ def update_section(
     label: str | None,
     lead_uuid: str | None,
     clear_lead: bool,
+    unlock: bool = False,
 ) -> dict[str, Any]:
     row = db.section_get(section_id)
     if row is None:
         raise UserFacingError("구간을 찾지 못했습니다.", status_code=404, code="not_found")
     _summary, players, duration = _loaded(db, row["project_id"], row["replay_id"])
+    if unlock and start_ms is None and end_ms is None and label is None and lead_uuid is None and not clear_lead:
+        db.section_update(
+            section_id,
+            row["start_ms"],
+            row["end_ms"],
+            row["label"],
+            row["lead_player_uuid"],
+            source="default",
+            locked=0,
+            lead_locked=0,
+        )
+        return timeline_document(db, row["project_id"], row["replay_id"])
     start = row["start_ms"] if start_ms is None else start_ms
     end = row["end_ms"] if end_ms is None else end_ms
     _check_bounds(start, end, duration)
@@ -168,17 +191,29 @@ def update_section(
         raise UserFacingError("구간 이름을 입력해 주세요.")
     lead = row["lead_player_uuid"]
     times_changed = start != row["start_ms"] or end != row["end_ms"]
+    lead_changed = False
     if clear_lead:
         lead = None
+        lead_changed = row["lead_player_uuid"] is not None
     elif lead_uuid is not None:
         _require_selectable(players, lead_uuid, start, end)
+        lead_changed = lead_uuid != row["lead_player_uuid"]
         lead = lead_uuid
     elif times_changed and lead is not None:
         before = coverage(row["start_ms"], row["end_ms"], _spans(players, lead))
         after = coverage(start, end, _spans(players, lead))
         if after == "none" and before != "none":
             _require_selectable(players, lead, start, end)
-    db.section_update(section_id, start, end, text, lead)
+    db.section_update(
+        section_id,
+        start,
+        end,
+        text,
+        lead,
+        source="user",
+        locked=1,
+        lead_locked=1 if lead_changed or row["lead_locked"] else 0,
+    )
     return timeline_document(db, row["project_id"], row["replay_id"])
 
 
@@ -201,10 +236,28 @@ def split_section(db: Database, section_id: str, at_ms: int | None) -> dict[str,
     lead = row["lead_player_uuid"]
     if lead is not None and coverage(at, row["end_ms"], _spans(players, lead)) == "none":
         lead = None
-    db.section_update(section_id, row["start_ms"], at, row["label"], row["lead_player_uuid"])
+    db.section_update(
+        section_id,
+        row["start_ms"],
+        at,
+        row["label"],
+        row["lead_player_uuid"],
+        source="user",
+        locked=1,
+        lead_locked=1 if row["lead_locked"] else 0,
+    )
     # The shortened first half may now exclude the previous lead.
     if row["lead_player_uuid"] is not None and coverage(row["start_ms"], at, _spans(players, row["lead_player_uuid"])) == "none":
-        db.section_update(section_id, row["start_ms"], at, row["label"], None)
+        db.section_update(
+            section_id,
+            row["start_ms"],
+            at,
+            row["label"],
+            None,
+            source="user",
+            locked=1,
+            lead_locked=1,
+        )
     db.section_insert(
         new_id(),
         row["project_id"],
@@ -265,6 +318,16 @@ def _present(row: dict[str, Any], players: list[dict[str, Any]], rows: list[dict
         "usable": lead is not None and kind != "none",
         "overlaps": _overlaps(row, rows),
         "playerChoices": [_choice(player, row["start_ms"], row["end_ms"]) for player in players],
+        "kind": row.get("kind"),
+        "source": row.get("source") or "default",
+        "confidence": row.get("confidence"),
+        "locked": bool(row.get("locked")),
+        "leadLocked": bool(row.get("lead_locked")),
+        "evidence": _evidence_items(row.get("evidence")),
+        "leadWhy": _lead_why(row.get("evidence")),
+        "leadAmbiguous": _lead_ambiguous(row.get("evidence")),
+        "fusionNotice": _fusion_notice(row.get("evidence")),
+        "boundaries": _boundaries(row.get("evidence")),
     }
 
 
@@ -340,3 +403,44 @@ def _recorder(players: list[dict[str, Any]]) -> dict[str, Any] | None:
 def _next_label(db: Database, project_id: str, replay_id: str) -> str:
     count = len(db.section_list(project_id, replay_id)) + 1
     return f"구간 {count}"
+
+
+def _evidence_items(evidence: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(evidence, dict):
+        return []
+    items = evidence.get("items")
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)][:40]
+
+
+def _lead_why(evidence: dict[str, Any] | None) -> list[str]:
+    if not isinstance(evidence, dict):
+        return []
+    why = evidence.get("leadWhy")
+    if not isinstance(why, list):
+        return []
+    return [str(item) for item in why][:12]
+
+
+def _lead_ambiguous(evidence: dict[str, Any] | None) -> bool:
+    return bool(isinstance(evidence, dict) and evidence.get("leadAmbiguous"))
+
+
+def _fusion_notice(evidence: dict[str, Any] | None) -> str | None:
+    if not isinstance(evidence, dict):
+        return None
+    note = evidence.get("fusionNotice")
+    return str(note) if isinstance(note, str) and note else None
+
+
+def _boundaries(evidence: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("boundaries"), list):
+        return []
+    kept = []
+    for item in evidence["boundaries"]:
+        if isinstance(item, dict):
+            kept.append(item)
+        if len(kept) >= 8:
+            break
+    return kept

@@ -1,0 +1,18 @@
+{
+  "start_ms": 0,
+  "end_ms": 9809,
+  "event_type": "explore",
+  "summary_ko": "녹화한 사람이 짧은 거리를 이동합니다. 피격이나 사망 기록은 없습니다.",
+  "participants": [
+    {"kind": "player", "uuid": "68f1d16f-498b-493a-9611-fb4e04d223b2", "entity_id": 157, "type_name": null, "name": "sune5"}
+  ],
+  "lead_player_uuid": "68f1d16f-498b-493a-9611-fb4e04d223b2",
+  "importance": 0.2,
+  "tension": 0.1,
+  "importance_reason": "전투 기록이 없습니다.",
+  "tension_reason": "피격과 사망이 없습니다.",
+  "key_moments": [],
+  "cinematic_moments": [],
+  "boundary_suggestion": {"action": "keep", "at_ms": null, "reason": "나눌 근거가 없습니다."},
+  "uncertainties": ["샘플 프레임이라 화면의 실제 행동을 단정하지 않습니다."]
+}

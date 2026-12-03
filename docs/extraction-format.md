@@ -46,6 +46,12 @@ ReplayStudio 커밋 `a2e312635cd305d0dd57218b810c6088b59c18b0`. 엔티티 이름
 | 소리 | 패킷에 문자열이 있으면 그 문자열. 번호면 sounds.json | 번호는 전송된 varint 그대로가 sounds.json id (Phase 0). 표에 없으면 `unnamed` |
 | 블록 | 좌표와 블록 상태 번호 | 블록 이름은 만들지 않음 (`blockName: "not_decoded"`) |
 
+## 영상으로 다듬은 사건
+
+`events.jsonl` 은 기록만으로 뽑은 첫 결과이고 다시 쓰지 않습니다. 프레임이 생긴 뒤의 다듬기는 `event-refinements/<replay_id>/vNNN.json` 에 버전으로 쌓이고, `current.json` 이 지금 쓰는 버전을 가리킵니다. 되돌리면 `current.json` 의 version 만 비웁니다.
+
+각 사건의 `provenance` 는 `record`, `visual`, `ai` 조합입니다. `confidence` 와 `reason` 이 있고, 화면으로 시각을 옮겼으면 `t` 가 기록 시각 `tRecord` 와 다를 수 있습니다. 이 판단은 64x36 색·밝기·프레임 차이와, 애매한 항목에 대한 모델 응답입니다. 장면의 의미를 맞췄다는 뜻은 아닙니다.
+
 ## 촬영 구간
 
 `GET /api/projects/{id}/timeline` 이 돌려주는 JSON입니다.
@@ -53,6 +59,7 @@ ReplayStudio 커밋 `a2e312635cd305d0dd57218b810c6088b59c18b0`. 엔티티 이름
 - `format`은 `ai-cinematic-director.directing`
 - `notReplayModFormat`은 true
 - `sections[]`는 시작·끝 밀리초, 이름, 리드 플레이어 UUID, `leadCoverage`(`full` / `partial` / `none`)
+- `kind`는 규칙이 정한 종류(`combat`, `chase`, `flee`, `encounter`, `build`, `explore`, `rest`, `unknown`)이거나 비어 있습니다. `source`는 `default`, `rule`, `user`입니다. `locked`가 참이면 다시 나눠도 그 구간을 바꾸지 않습니다. `evidence.items`는 추출 파일의 줄 번호나 위치 기록입니다. 없는 사건은 넣지 않습니다. `leadWhy`는 리드 점수의 이유입니다.
 - 기본 리드는 녹화한 사람입니다. 그 구간에 위치 샘플이 하나도 없으면 API가 리드 변경을 거절합니다 (`code: no_position`). 일부만 있으면 저장은 되고 `leadWarning`이 붙습니다.
 
 CLI:

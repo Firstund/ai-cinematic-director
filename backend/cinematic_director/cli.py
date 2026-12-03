@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     load_env_file(repo_root() / ".env")
     parser = argparse.ArgumentParser(
         prog="cinematic",
-        description="AI 시네마틱 디렉터 Phase 2. 서버가 켜져 있어야 합니다.",
+        description="AI 시네마틱 디렉터 Phase 3. 서버가 켜져 있어야 합니다.",
     )
     parser.add_argument("--api", default=None, help="서버 주소. 기본은 http://127.0.0.1:8765")
     parser.add_argument("--json", action="store_true", help="응답 JSON만 출력합니다.")
@@ -43,8 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     settings_get.set_defaults(func=_settings_get)
     settings_set = settings_sub.add_parser("set")
     settings_set.add_argument("--base-url", required=True)
+    settings_set.add_argument("--model", default=None, help="LM Studio 모델 id. 예: qwen/qwen3-vl-8b")
     settings_set.add_argument("--api-key", default=None, help="비우면 자리표시자로 되돌립니다. 생략하면 유지합니다.")
     settings_set.set_defaults(func=_settings_set)
+
+    lm_test = sub.add_parser("lm-test", help="저장한 주소와 모델로 짧은 응답을 받아 봅니다.")
+    lm_test.set_defaults(func=_lm_test)
 
     projects = sub.add_parser("projects", help="프로젝트")
     projects_sub = projects.add_subparsers(dest="projects_cmd", required=True)
@@ -148,6 +152,61 @@ def main(argv: list[str] | None = None) -> int:
     timeline_split.add_argument("section_id")
     timeline_split.add_argument("--at-ms", type=int, default=None)
     timeline_split.set_defaults(func=_timeline_split)
+    timeline_reset = timeline_sub.add_parser("reset", help="구간, 분석, 제안을 지우고 처음의 전체 구간으로 되돌립니다.")
+    timeline_reset.add_argument("project_id")
+    timeline_reset.add_argument("--replay", required=True)
+    timeline_reset.set_defaults(func=_timeline_reset)
+    timeline_restore = timeline_sub.add_parser("restore", help="구간 초기화 백업을 되돌립니다.")
+    timeline_restore.add_argument("project_id")
+    timeline_restore.add_argument("--replay", required=True)
+    timeline_restore.add_argument("--version", type=int, default=None)
+    timeline_restore.set_defaults(func=_timeline_restore)
+
+    events = sub.add_parser("events", help="분석 프레임이 있으면 기록 사건을 화면과 맞춰 다듬습니다.")
+    events_sub = events.add_subparsers(dest="events_cmd", required=True)
+    events_show = events_sub.add_parser("show")
+    events_show.add_argument("project_id")
+    events_show.add_argument("--replay", required=True)
+    events_show.set_defaults(func=_events_show)
+    events_refine = events_sub.add_parser("refine", help="영상과 함께 사건을 다시 추출합니다. 원본 기록은 유지합니다.")
+    events_refine.add_argument("project_id")
+    events_refine.add_argument("--replay", required=True)
+    events_refine.add_argument("--wait", action="store_true")
+    events_refine.add_argument("--timeout", type=float, default=None)
+    events_refine.set_defaults(func=_events_refine)
+    events_revert = events_sub.add_parser("revert", help="다듬은 사건을 끄고 기록 사건만 다시 씁니다.")
+    events_revert.add_argument("project_id")
+    events_revert.add_argument("--replay", required=True)
+    events_revert.set_defaults(func=_events_revert)
+
+    segment = sub.add_parser("segment", help="게임 기록과 화면 변화로 사건 구간을 나눕니다. 잠긴 구간은 유지합니다.")
+    segment.add_argument("project_id")
+    segment.add_argument("--replay", required=True)
+    segment.add_argument("--wait", action="store_true")
+    segment.add_argument("--timeout", type=float, default=None)
+    segment.set_defaults(func=_segment)
+
+    analyze = sub.add_parser("analyze", help="구간을 LM Studio로 분석합니다. MP4는 보내지 않습니다.")
+    analyze.add_argument("project_id")
+    analyze.add_argument("--replay", required=True)
+    analyze.add_argument("--video", default=None)
+    analyze.add_argument("--sections", default="all", help="all 또는 쉼표로 구분한 구간 id")
+    analyze.add_argument("--wait", action="store_true")
+    analyze.add_argument("--timeout", type=float, default=None)
+    analyze.set_defaults(func=_analyze)
+
+    proposals = sub.add_parser("proposals", help="AI 경계 제안")
+    proposals_sub = proposals.add_subparsers(dest="proposals_cmd", required=True)
+    proposals_list = proposals_sub.add_parser("list")
+    proposals_list.add_argument("project_id")
+    proposals_list.add_argument("--replay", required=True)
+    proposals_list.set_defaults(func=_proposals_list)
+    proposals_accept = proposals_sub.add_parser("accept")
+    proposals_accept.add_argument("proposal_id")
+    proposals_accept.set_defaults(func=_proposals_accept)
+    proposals_reject = proposals_sub.add_parser("reject")
+    proposals_reject.add_argument("proposal_id")
+    proposals_reject.set_defaults(func=_proposals_reject)
 
     directing = sub.add_parser("directing", help="촬영 구간 JSON. ReplayMod 형식이 아닙니다.")
     directing_sub = directing.add_subparsers(dest="directing_cmd", required=True)
@@ -338,7 +397,11 @@ def _settings_get(args: argparse.Namespace) -> int:
     return _emit(
         args,
         payload,
-        [f"주소: {payload.get('lm_studio_base_url')}", f"토큰: {payload.get('api_key_mode')}"],
+        [
+            f"주소: {payload.get('lm_studio_base_url')}",
+            f"모델: {payload.get('lm_studio_model')}",
+            f"토큰: {payload.get('api_key_mode')}",
+        ],
     )
 
 
@@ -346,6 +409,8 @@ def _settings_set(args: argparse.Namespace) -> int:
     body: dict[str, Any] = {"lm_studio_base_url": args.base_url}
     if args.api_key is not None:
         body["lm_studio_api_key"] = args.api_key
+    if getattr(args, "model", None):
+        body["lm_studio_model"] = args.model
     payload = _request(args, "PUT", "/api/settings", body)
     return _emit(args, payload, ["저장했습니다.", f"주소: {payload.get('lm_studio_base_url')}"])
 
@@ -725,6 +790,122 @@ def _sync_align(args: argparse.Namespace) -> int:
 
 def _sync_reset(args: argparse.Namespace) -> int:
     return _sync_put(args, {"reset": True})
+
+
+def _lm_test(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", "/api/lmstudio/test")
+    return _emit(args, payload, [payload.get("detail") or ""])
+
+
+def _timeline_reset(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/timeline/reset",
+        {"replay_id": args.replay},
+    )
+    return _emit(
+        args,
+        payload,
+        [
+            f"백업 v{payload.get('backupVersion')} 을 남겼습니다.",
+            f"지운 구간 {payload.get('deletedSections')}개, 잠긴 구간 {payload.get('deletedLocked')}개.",
+        ],
+    )
+
+
+def _timeline_restore(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {"replay_id": args.replay}
+    if args.version is not None:
+        body["version"] = args.version
+    payload = _request(args, "POST", f"/api/projects/{args.project_id}/timeline/restore", body)
+    return _emit(
+        args,
+        payload,
+        [f"백업 v{payload.get('backupVersion')} 을 되돌렸습니다. 구간 {payload.get('restoredSections')}개."],
+    )
+
+
+def _events_show(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "GET",
+        f"/api/projects/{args.project_id}/events/refinement?replay_id={args.replay}",
+    )
+    lines = [payload.get("notice") or "다듬은 사건이 없습니다. 기록 사건을 그대로 씁니다."]
+    for item in payload.get("events") or []:
+        lines.append(
+            f"{item.get('t')}ms {item.get('label')} {item.get('provenanceLabel')} {item.get('confidence')} {item.get('reason')}"
+        )
+    return _emit(args, payload, lines)
+
+
+def _events_refine(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/events/refine-job",
+        {"replay_id": args.replay},
+    )
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"사건 다듬기를 시작했습니다. {payload['id']}"])
+
+
+def _events_revert(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/events/refinement/revert",
+        {"replay_id": args.replay},
+    )
+    return _emit(args, payload, ["다듬은 사건을 껐습니다. 기록 사건을 그대로 씁니다. 저장본은 폴더에 남아 있습니다."])
+
+
+def _segment(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "POST",
+        f"/api/projects/{args.project_id}/timeline/segment-job",
+        {"replay_id": args.replay},
+    )
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"구간 나누기를 시작했습니다. {payload['id']}"])
+
+
+def _analyze(args: argparse.Namespace) -> int:
+    body: dict[str, Any] = {"replay_id": args.replay}
+    if args.video:
+        body["video_id"] = args.video
+    if args.sections and args.sections != "all":
+        body["section_ids"] = [part.strip() for part in args.sections.split(",") if part.strip()]
+    payload = _request(args, "POST", f"/api/projects/{args.project_id}/analyze", body)
+    if args.wait:
+        return _wait(args, payload["id"])
+    return _emit(args, payload, [f"AI 분석을 시작했습니다. {payload['id']}"])
+
+
+def _proposals_list(args: argparse.Namespace) -> int:
+    payload = _request(
+        args,
+        "GET",
+        f"/api/projects/{args.project_id}/analyses?replay_id={args.replay}",
+    )
+    lines = []
+    for item in payload.get("proposals") or []:
+        lines.append(f"{item['id']}  {item['action']}  {item['status']}  {item['sectionId']}")
+    return _emit(args, payload, lines or ["제안이 없습니다."])
+
+
+def _proposals_accept(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", f"/api/boundary-proposals/{args.proposal_id}/accept")
+    return _emit(args, payload, ["제안을 적용했습니다. 그 구간은 잠깁니다."])
+
+
+def _proposals_reject(args: argparse.Namespace) -> int:
+    payload = _request(args, "POST", f"/api/boundary-proposals/{args.proposal_id}/reject")
+    return _emit(args, payload, ["제안을 거절했습니다. 구간은 그대로입니다."])
 
 
 def _directing_export(args: argparse.Namespace) -> int:

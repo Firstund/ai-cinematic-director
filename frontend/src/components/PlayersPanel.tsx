@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../api";
-import type { Player, PlayersResponse } from "../types";
+import type { EventRefinement, Job, Player, PlayersResponse } from "../types";
 
 export function PlayersPanel({
   projectId,
   replayId,
   refreshKey,
   onExtract,
+  onJob,
 }: {
   projectId: string;
   replayId: string;
   refreshKey: string;
   onExtract: () => void;
+  onJob: (jobId: string) => void;
 }) {
   const [data, setData] = useState<PlayersResponse | null>(null);
+  const [refined, setRefined] = useState<EventRefinement | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -25,6 +29,10 @@ export function PlayersPanel({
       setData(next);
       setMissing(false);
       setError(null);
+      const events = await api<EventRefinement>(
+        `/api/projects/${projectId}/events/refinement?replay_id=${encodeURIComponent(replayId)}`,
+      );
+      setRefined(events);
     } catch (exc) {
       if (exc instanceof ApiError && (exc.code === "no_extraction" || exc.status === 404)) {
         setData(null);
@@ -40,13 +48,53 @@ export function PlayersPanel({
     reload().catch((exc: unknown) => setError(exc instanceof Error ? exc.message : "플레이어를 읽지 못했습니다."));
   }, [reload, refreshKey]);
 
+  async function refine() {
+    setBusy(true);
+    setError(null);
+    try {
+      const job = await api<Job>(`/api/projects/${projectId}/events/refine-job`, {
+        method: "POST",
+        body: JSON.stringify({ replay_id: replayId }),
+      });
+      onJob(job.id);
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "사건을 다듬지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revert() {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api<EventRefinement>(`/api/projects/${projectId}/events/refinement/revert`, {
+        method: "POST",
+        body: JSON.stringify({ replay_id: replayId }),
+      });
+      setRefined(next);
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "기록 사건으로 되돌리지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="panel">
       <div className="row spread">
         <h2>플레이어</h2>
-        <button type="button" className="primary" onClick={onExtract}>
-          {data ? "다시 추출" : "플레이어와 사건 추출"}
-        </button>
+        <div className="row wrap">
+          <button type="button" className="primary" onClick={onExtract}>
+            {data ? "다시 추출" : "플레이어와 사건 추출"}
+          </button>
+          <button type="button" onClick={refine} disabled={busy || missing}>
+            영상과 함께 사건 다시 추출
+          </button>
+          <button type="button" onClick={revert} disabled={busy || !refined?.active}>
+            기록 사건으로 되돌리기
+          </button>
+        </div>
       </div>
       <p className="lead">
         녹화한 사람은 로그인 패킷의 이름입니다. 다른 플레이어는 플레이어 목록 패킷의 이름과 UUID이고, 엔티티 번호는
@@ -78,6 +126,35 @@ export function PlayersPanel({
             </table>
           </div>
           {data.players.length === 0 ? <p className="muted">플레이어 패킷이 없습니다.</p> : null}
+          <h3>사건</h3>
+          {refined?.stale ? (
+            <p className="banner warn">기록을 다시 추출한 뒤라 예전 다듬기는 쓰지 않습니다. 프레임이 있으면 다시 다듬으세요.</p>
+          ) : null}
+          {refined?.notice ? <p className="banner warn">{refined.notice}</p> : null}
+          {!refined?.active ? (
+            <p className="muted small">
+              지금 보이는 근처 사건은 게임 기록만입니다. 프레임을 뽑은 뒤 영상과 함께 다시 추출하면 화면으로 시각을 맞춥니다.
+              사건으로 나누기도 다듬은 사건이 없으면 그때 먼저 다듬습니다.
+            </p>
+          ) : (
+            <ul className="event-list">
+              {refined.events.slice(0, 40).map((item) => (
+                <li key={item.id}>
+                  <span>{item.label}</span>
+                  <span className="muted">{formatMs(item.t)}</span>
+                  <span>{item.provenanceLabel}</span>
+                  <span className="muted">{item.confidence.toFixed(2)}</span>
+                  <span className="muted small">
+                    {item.reason}
+                    {item.fallback ? ` (${item.fallback})` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {refined?.active && refined.droppedNoise > 0 ? (
+            <p className="muted small">화면 변화가 없어 뺀 잦은 기록 {refined.droppedNoise}건. 원본 events.jsonl 은 그대로입니다.</p>
+          ) : null}
         </>
       ) : null}
     </div>

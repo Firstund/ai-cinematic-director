@@ -15,7 +15,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from cinematic_director import __version__
 from cinematic_director.api.routes import register_routes
-from cinematic_director.config import DEFAULT_LM_BASE_URL, Settings, load_settings
+from cinematic_director.config import (
+    DEFAULT_LM_BASE_URL,
+    DEFAULT_LM_MODEL,
+    PREVIOUS_DEFAULT_LM_MODEL,
+    Settings,
+    load_settings,
+)
 from cinematic_director.db import Database
 from cinematic_director.errors import UserFacingError
 from cinematic_director.jobs.runner import EventHub, JobRunner
@@ -54,7 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="AI Minecraft Cinematic Director",
         version=__version__,
-        description="Phase 2 local API. The original .mcpr is never modified.",
+        description="Phase 3 local API. The original .mcpr is never modified.",
         lifespan=lifespan,
     )
     app.state.settings = cfg
@@ -82,6 +88,18 @@ def _seed_settings(db: Database, cfg: Settings) -> None:
         db.setting_set("lm_studio_base_url", url)
     if db.setting_get("lm_studio_api_key") is None:
         db.setting_set("lm_studio_api_key", cfg.lm_studio_api_key or "")
+    stored_model = db.setting_get("lm_studio_model")
+    if stored_model is None or stored_model.strip() in {"", PREVIOUS_DEFAULT_LM_MODEL}:
+        db.setting_set("lm_studio_model", DEFAULT_LM_MODEL)
+    for key, value in (
+        ("segment_event_weight", "1"),
+        ("segment_visual_weight", "1"),
+        ("segment_min_ms", "3000"),
+        ("segment_tolerance_ms", "2000"),
+        ("segment_use_ai", "1"),
+    ):
+        if db.setting_get(key) is None:
+            db.setting_set(key, value)
 
 
 def _open_browser_later(cfg: Settings) -> None:

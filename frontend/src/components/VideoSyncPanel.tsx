@@ -10,11 +10,13 @@ export function VideoSyncPanel({
   replayId,
   refreshKey,
   onJob,
+  seekTo,
 }: {
   projectId: string;
   replayId: string | null;
   refreshKey: string;
   onJob: (jobId: string) => void;
+  seekTo?: { videoMs: number; nonce: number } | null;
 }) {
   const [videos, setVideos] = useState<AnalysisVideo[]>([]);
   const [videoId, setVideoId] = useState<string | null>(null);
@@ -68,6 +70,12 @@ export function VideoSyncPanel({
     }, 180);
     return () => window.clearTimeout(handle);
   }, [projectId, replayId, videoId, videoMs, mapVersion]);
+
+  useEffect(() => {
+    if (!seekTo) return;
+    setVideoMs(Math.round(seekTo.videoMs));
+    if (videoRef.current) videoRef.current.currentTime = seekTo.videoMs / 1000;
+  }, [seekTo]);
 
   useEffect(() => {
     if (!video?.mapping) return;
@@ -320,19 +328,27 @@ export function VideoSyncPanel({
               </div>
               <div>
                 <h3>근처 사건</h3>
-                {sync && sync.events.length === 0 ? <p className="muted">이 시각 근처의 체력, 피격, 사망이 없습니다.</p> : null}
+                {sync && sync.events.length === 0 ? (
+                  <p className="muted">
+                    {sync.eventsRefined
+                      ? "이 시각 근처의 다듬은 사건이 없습니다."
+                      : "이 시각 근처의 체력, 피격, 사망이 없습니다."}
+                  </p>
+                ) : null}
                 <ul className="event-list">
                   {(sync?.events ?? []).map((item) => (
-                    <li key={`${item.kind}-${item.t}-${item.entityId ?? "x"}`}>
+                    <li key={`${item.kind}-${item.t}-${item.entityId ?? "x"}-${item.reason ?? ""}`}>
                       <span>{item.label}</span>
                       <span className="muted">{secondsText(item.t)}</span>
+                      {item.source ? <span>{item.source}</span> : item.matchesLead ? <span>리드</span> : <span className="muted">다른 대상</span>}
+                      {item.confidence != null ? <span className="muted">{item.confidence.toFixed(2)}</span> : null}
                       {item.health != null ? (
                         <span>
                           {item.health}
                           {item.food != null ? ` · 허기 ${item.food}` : ""}
                         </span>
                       ) : null}
-                      {item.matchesLead ? <span>리드</span> : <span className="muted">다른 대상</span>}
+                      {item.reason ? <span className="muted small">{item.reason}</span> : null}
                     </li>
                   ))}
                 </ul>

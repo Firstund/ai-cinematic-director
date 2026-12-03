@@ -1,4 +1,6 @@
-# Phase 2 HTTP API
+# HTTP API
+
+Phase 3. 아래 Phase 2 경로는 그대로입니다.
 
 로컬 서버 기본 주소는 `http://127.0.0.1:8765` 입니다. 인증은 없습니다. 이 주소는 루프백만 엽니다. 다른 PC에서 열지 않습니다.
 
@@ -32,7 +34,8 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 | `replay_import` | 원본 `.mcpr` 을 읽기 전용으로 복사하고, 복사본이 ZIP인지와 `metaData.json` 만 확인합니다. |
 | `replaystudio_extract` | 프로젝트 복사본만 ReplayStudio로 읽어 플레이어, 위치, 확인된 사건을 JSON으로 저장합니다. 같은 sha256이면 저장된 결과를 씁니다. `payload.replay_id` 로 복사본을 고릅니다. 복사본이 하나뿐이면 생략할 수 있습니다. `payload.ignore_cache: true` 면 패킷을 다시 읽습니다. |
 | `video_import` | 원본 MP4를 읽기 전용으로 복사하고 ffprobe로 길이, 초당 프레임, 해상도를 읽습니다. 시간 맞추기는 시작 차이 0, 배속 1로 만듭니다. 자동 렌더링은 하지 않습니다. |
-| `ffmpeg_extract_frames` | 복사본에서 일정 간격으로 JPEG를 뽑고, 영상 시각과 리플레이 시각을 목록에 적습니다. 기본 간격 500밀리초, 최대 640×360, 8장씩 묶습니다. 모델을 호출하지 않습니다. |
+| `ffmpeg_extract_frames` | 복사본에서 일정 간격으로 JPEG를 뽑고, 영상 시각과 리플레이 시각을 목록에 적습니다. 기본 간격 500밀리초, 최대 640×360, 8장씩 묶습니다. |
+| `qwen_analyze_frames` | 그 JPEG와 구간 게임 요약을 LM Studio에 보냅니다. MP4는 보내지 않습니다. `payload.replay_id`가 필요하고, `section_ids`를 생략하면 모든 구간입니다. |
 
 `replay_import` 단계: `stat_source`, `copy_and_hash`, `validate_zip`, `save_record`.
 
@@ -44,9 +47,31 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 
 원본 `.mcpr` 과 원본 MP4는 `rb` 로만 엽니다. 복사본은 `data/projects/<프로젝트>/replays/<replay_id>.mcpr` 와 `data/projects/<프로젝트>/videos/<video_id>/source.mp4` 입니다. 실패하면 만들다 만 복사본만 지웁니다.
 
-### 예약만 된 작업
+### AI 분석
 
-`qwen_analyze_frames` 를 요청하면 HTTP 400, `code` 는 `not_in_this_phase` 입니다. 이 이름은 다음 단계에서 `backend/cinematic_director/jobs/registry.py` 의 `JOBS` 에 구현을 넣으면 켜집니다. 그 파일 맨 위 주석에 넣는 방법이 있습니다.
+- `PUT /api/settings` 에 `lm_studio_model` 을 넣을 수 있습니다. 생략하면 기존 모델 id를 유지합니다. 기본은 `qwen/qwen3-vl-8b` 입니다. 예전 기본값 `qwen/qwen3-vl` 은 다음 시작 때 새 기본값으로 바꿉니다. 분석 작업은 체크포인트에 적힌 id가 아니라, 실행 순간에 저장된 id를 읽습니다.
+- `GET /api/lmstudio/status` 는 연결 상태에 `configured_model`, `model_listed`, `model_loaded` 를 더합니다.
+- `POST /api/lmstudio/test` 는 저장한 모델에 짧은 문장만 보냅니다. 장면 품질을 재지 않습니다. `{ok, detail, reply}` 를 돌려줍니다.
+- `POST /api/projects/{id}/events/refine-job` 는 프레임이 있을 때 기록 사건을 화면과 맞춰 다듬는 작업을 시작합니다. `GET /api/projects/{id}/events/refinement?replay_id=` 가 현재 버전을 보여주고, `POST .../events/refinement/revert` 는 다듬기를 끄고 기록 사건으로 돌아갑니다. `events.jsonl` 은 바꾸지 않습니다. 다듬은 사건이 없으면 `POST .../timeline/segment-job` 이 프레임이 있을 때 나누기 전에 같은 다듬기를 먼저 실행합니다.
+- `POST /api/projects/{id}/timeline/segment` body `{"replay_id": "..."}` 는 규칙으로 구간을 나눕니다. 잠긴 구간은 유지합니다. 화면에서 누르는 **사건으로 나누기**는 `POST /api/projects/{id}/timeline/segment-job` 입니다. 이 작업은 게임 기록 후보와 프레임의 화면 변화를 합치고, 애매한 경계만 LM Studio에 확인합니다. 영상이 없거나 모델을 쓸 수 없으면 그 이유를 결과에 적고 가능한 범위만 나눕니다. 가중치는 `GET/PUT /api/settings`의 `segment_event_weight`, `segment_visual_weight`, `segment_min_ms`, `segment_tolerance_ms`, `segment_use_ai`입니다.
+- `POST /api/projects/{id}/timeline/reset` 는 그 리플레이의 구간, AI 분석, 경계 제안을 모두 지우고 처음의 `전체` 구간만 다시 만듭니다. 지우기 전에 `section-resets/<replay_id>/vNNN.json` 백업을 남깁니다. 원본 `.mcpr`, 추출 폴더, 영상, 프레임은 건드리지 않습니다. `POST .../timeline/restore` 가 최근 백업을 되돌립니다.
+- `POST /api/projects/{id}/analyze` body `{"replay_id", "video_id"?, "section_ids"?}` 는 `qwen_analyze_frames` 작업을 시작합니다.
+- `GET /api/projects/{id}/analyses?replay_id=` 는 구간별 최신 분석과 경계 제안입니다.
+- `POST /api/boundary-proposals/{id}/accept` 와 `/reject`. 잠긴 구간이나 시간이 어긋난 제안은 적용되지 않습니다.
+
+분석 JSON 스키마는 `backend/cinematic_director/schemas/scene_analysis.schema.json` 입니다. 설명은 [analysis-format.md](analysis-format.md)에 있습니다.
+
+CLI:
+
+```text
+cinematic settings set --base-url http://localhost:1234/v1 --model qwen/qwen3-vl-8b
+cinematic lm-test
+cinematic segment <project> --replay <id>
+cinematic analyze <project> --replay <id> --sections all|<id,id> --wait
+cinematic proposals list <project> --replay <id>
+cinematic proposals accept <proposal_id>
+cinematic proposals reject <proposal_id>
+```
 
 규칙을 지키려면, 가져오기가 끝난 뒤에는 프로젝트 폴더의 복사본만 읽고 원본은 열지 않는 것이 맞습니다. ReplayMod 패킷 구조, ReplayMod 렌더 메타데이터, LM Studio 필드를 새로 가정하지 않습니다. 프레임 목록 설명은 [frames-format.md](frames-format.md)에 있습니다.
 
@@ -60,13 +85,13 @@ CLI는 `jobs wait <id>` 또는 `replays import --wait` 로 같은 스트림을 �
 
 ### 서버
 
-- `GET /api/health` → `{"ok": true, "version": "0.3.0", "phase": 2}`
+- `GET /api/health` → `{"ok": true, "version": "0.4.0", "phase": 3}`
 - `GET /api/capabilities` → 실행 가능한 작업과 예약된 작업
 
 ### 설정과 LM Studio
 
 - `GET /api/settings`
-- `PUT /api/settings` body: `{"lm_studio_base_url": "http://localhost:1234/v1", "lm_studio_api_key": null}`
+- `PUT /api/settings` body: `{"lm_studio_base_url": "http://localhost:1234/v1", "lm_studio_api_key": null, "lm_studio_model": "qwen/qwen3-vl-8b"}`
 
 `lm_studio_api_key` 를 생략하면 기존 토큰을 유지합니다. 빈 문자열이면 기본 자리표시자로 되돌립니다. 응답에는 토큰 값이 없고 `api_key_mode` 만 있습니다. `default_placeholder` 는 공식 예시와 같이 `Authorization: Bearer lm-studio` 를 보냅니다. `custom` 은 저장한 토큰을 보냅니다.
 

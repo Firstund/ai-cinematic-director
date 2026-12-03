@@ -1,3 +1,3 @@
-"""AI Minecraft Cinematic Director, Phase 2."""
+"""AI Minecraft Cinematic Director, Phase 3."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

@@ -11,9 +11,10 @@ How to add a later-phase job
 4. Do not invent ReplayMod packet layouts or LM Studio fields. Comment the
    Phase 0 note or the official doc next to any new parser.
 
-Phase 2 runs ``demo``, ``replay_import``, ``replaystudio_extract``,
-``video_import``, ``ffmpeg_extract_frames``, and ``analysis_replay``.
-The names below are reserved so a client cannot pretend those steps ran.
+Phase 3 runs ``demo``, ``replay_import``, ``replaystudio_extract``,
+``video_import``, ``ffmpeg_extract_frames``, ``analysis_replay``, and
+``qwen_analyze_frames``. The names below are reserved so a client cannot
+pretend a later step ran.
 """
 
 from __future__ import annotations
@@ -22,7 +23,10 @@ from cinematic_director.errors import UserFacingError
 from cinematic_director.jobs.analysis_replay import AnalysisReplayJob
 from cinematic_director.jobs.demo import DemoJob
 from cinematic_director.jobs.frame_sample import FrameSampleJob
+from cinematic_director.jobs.qwen_analyze import QwenAnalyzeJob
 from cinematic_director.jobs.replay_extract import ReplayExtractJob
+from cinematic_director.jobs.event_refine import EventRefineJob
+from cinematic_director.jobs.segment_fused import SegmentFusedJob
 from cinematic_director.jobs.replay_import import ReplayImportJob
 from cinematic_director.jobs.video_import import VideoImportJob
 
@@ -33,20 +37,14 @@ JOBS: dict[str, object] = {
     "video_import": VideoImportJob(),
     "ffmpeg_extract_frames": FrameSampleJob(),
     "analysis_replay": AnalysisReplayJob(),
+    "qwen_analyze_frames": QwenAnalyzeJob(),
+    "segment_fused": SegmentFusedJob(),
+    "event_refine": EventRefineJob(),
 }
 
 # Not callable. Descriptions are for the UI and for Codex, not a claim that
 # the work has been verified again in this phase.
-PLANNED_JOBS = [
-    {
-        "type": "qwen_analyze_frames",
-        "label": "Qwen3-VL 프레임 분석",
-        "summary": (
-            "프레임 이미지를 Qwen3-VL에 보내는 단계입니다. Phase 0에서 이미지 입력과 JSON 출력은 "
-            "확인했습니다. 이 Phase에서는 모델을 호출하지 않습니다."
-        ),
-    },
-]
+PLANNED_JOBS: list[dict[str, str]] = []
 
 
 def get_job(job_type: str):

@@ -18,7 +18,13 @@ from cinematic_director.errors import UserFacingError
 from cinematic_director.fsbrowse import list_directory
 from cinematic_director.jobs.registry import JOBS, get_job as lookup_job, list_capabilities
 from cinematic_director.jobs.runner import TERMINAL
-from cinematic_director.lmstudio import api_key_mode, check_connection, normalize_base_url
+from cinematic_director.lmstudio import api_key_mode, normalize_base_url
+from cinematic_director.lm_client import check_model, ping_model
+from cinematic_director.config import DEFAULT_LM_MODEL
+from cinematic_director.segment_events import apply_rule_segments
+from cinematic_director.section_reset import list_resets, reset_sections, restore_sections
+from cinematic_director.scene_analyze import frame_set_dir_mapping, present_analysis
+from cinematic_director.boundary import accept_proposal, reject_proposal
 from cinematic_director.replay_files import normalize_entered_path
 from cinematic_director.api.media import register_media_routes, resolve_mp4
 from cinematic_director.jobs.frame_sample import sampling_settings
@@ -38,6 +44,12 @@ class ProjectBody(BaseModel):
 class SettingsBody(BaseModel):
     lm_studio_base_url: str
     lm_studio_api_key: str | None = None
+    lm_studio_model: str | None = None
+    segment_event_weight: float | None = None
+    segment_visual_weight: float | None = None
+    segment_min_ms: int | None = None
+    segment_tolerance_ms: int | None = None
+    segment_use_ai: bool | None = None
 
 
 class ReplayBody(BaseModel):
@@ -63,10 +75,26 @@ class SectionPatch(BaseModel):
     label: str | None = None
     lead_player_uuid: str | None = None
     clear_lead: bool = False
+    unlock: bool = False
 
 
 class SplitBody(BaseModel):
     at_ms: int | None = None
+
+
+class SegmentBody(BaseModel):
+    replay_id: str
+
+
+class RestoreBody(BaseModel):
+    replay_id: str
+    version: int | None = None
+
+
+class AnalyzeBody(BaseModel):
+    replay_id: str
+    video_id: str | None = None
+    section_ids: list[str] | str | None = None
 
 
 def register_routes(app: FastAPI) -> None:
@@ -74,12 +102,12 @@ def register_routes(app: FastAPI) -> None:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "version": __version__, "phase": 2}
+        return {"ok": True, "version": __version__, "phase": 3}
 
     @app.get("/api/capabilities")
     def capabilities():
         return {
-            "phase": 2,
+            "phase": 3,
             "version": __version__,
             "jobs": list_capabilities(),
             "rules": [
@@ -88,6 +116,7 @@ def register_routes(app: FastAPI) -> None:
                 "t=0 패킷은 초기 상태이며 재생 중 사건으로 세지 않습니다.",
                 "영상 시작이 리플레이 0초라는 보장은 없습니다. 기본 시간 맞추기는 시작 차이 0, 배속 1입니다.",
                 "LM Studio에 MP4를 직접 보내지 않습니다. Phase 0에서 그 경로는 거절되었습니다.",
+                "AI 분석은 프레임 이미지와 게임 기록 요약만 보내고, 사용자가 잠근 구간은 덮어쓰지 않습니다.",
                 "긴 작업은 이 컴퓨터의 백그라운드 작업으로 돌고, 진행은 SSE로 전달합니다.",
             ],
         }
@@ -97,7 +126,13 @@ def register_routes(app: FastAPI) -> None:
         db = request.app.state.db
         base_url = db.setting_get("lm_studio_base_url")
         stored_key = db.setting_get("lm_studio_api_key") or ""
-        return {"lm_studio_base_url": base_url, "api_key_mode": api_key_mode(stored_key)}
+        model = db.setting_get("lm_studio_model") or DEFAULT_LM_MODEL
+        return {
+            "lm_studio_base_url": base_url,
+            "api_key_mode": api_key_mode(stored_key),
+            "lm_studio_model": model,
+            **_segment_settings(db),
+        }
 
     @app.put("/api/settings")
     def put_settings(body: SettingsBody, request: Request):
@@ -106,20 +141,43 @@ def register_routes(app: FastAPI) -> None:
         db.setting_set("lm_studio_base_url", url)
         if body.lm_studio_api_key is not None:
             db.setting_set("lm_studio_api_key", body.lm_studio_api_key.strip())
+        if body.lm_studio_model is not None:
+            db.setting_set("lm_studio_model", _clean_model(body.lm_studio_model))
+        _save_segment_settings(db, body)
         stored_key = db.setting_get("lm_studio_api_key") or ""
-        return {"lm_studio_base_url": url, "api_key_mode": api_key_mode(stored_key)}
+        model = db.setting_get("lm_studio_model") or DEFAULT_LM_MODEL
+        return {
+            "lm_studio_base_url": url,
+            "api_key_mode": api_key_mode(stored_key),
+            "lm_studio_model": model,
+            **_segment_settings(db),
+        }
 
     @app.get("/api/lmstudio/status")
     def lmstudio_status(request: Request):
         db = request.app.state.db
         base_url = db.setting_get("lm_studio_base_url") or ""
         api_key = db.setting_get("lm_studio_api_key") or ""
-        report = check_connection(base_url, api_key)
+        model = db.setting_get("lm_studio_model") or DEFAULT_LM_MODEL
+        report = check_model(base_url, api_key, model)
         blob = json.dumps(report, ensure_ascii=False)
         secret = api_key.strip()
         if secret and secret in blob:
             raise UserFacingError("상태 응답에 토큰이 포함되어 전송을 멈췄습니다.", status_code=500, code="internal")
         return report
+
+    @app.post("/api/lmstudio/test")
+    def lmstudio_test(request: Request):
+        db = request.app.state.db
+        base_url = db.setting_get("lm_studio_base_url") or ""
+        api_key = db.setting_get("lm_studio_api_key") or ""
+        model = db.setting_get("lm_studio_model") or DEFAULT_LM_MODEL
+        result = ping_model(base_url, api_key, model)
+        blob = json.dumps(result, ensure_ascii=False)
+        secret = api_key.strip()
+        if secret and secret in blob:
+            raise UserFacingError("시험 응답에 토큰이 포함되어 전송을 멈췄습니다.", status_code=500, code="internal")
+        return result
 
     @app.get("/api/fs/list")
     def fs_list(request: Request, path: str | None = None, kind: str = "mcpr"):
@@ -231,6 +289,7 @@ def register_routes(app: FastAPI) -> None:
             label=body.label,
             lead_uuid=body.lead_player_uuid,
             clear_lead=body.clear_lead,
+            unlock=body.unlock,
         )
 
     @app.delete("/api/timeline/sections/{section_id}")
@@ -240,6 +299,93 @@ def register_routes(app: FastAPI) -> None:
     @app.post("/api/timeline/sections/{section_id}/split")
     def split_timeline_section(section_id: str, body: SplitBody, request: Request):
         return split_section(request.app.state.db, section_id, body.at_ms)
+
+    @app.post("/api/projects/{project_id}/timeline/segment")
+    def segment_timeline(project_id: str, body: SegmentBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return apply_rule_segments(request.app.state.db, project_id, body.replay_id)
+
+    @app.post("/api/projects/{project_id}/timeline/segment-job", status_code=202)
+    def segment_job(project_id: str, body: SegmentBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return _enqueue(request, project_id, "segment_fused", {"replay_id": body.replay_id})
+
+    @app.post("/api/projects/{project_id}/events/refine-job", status_code=202)
+    def refine_events_job(project_id: str, body: SegmentBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return _enqueue(request, project_id, "event_refine", {"replay_id": body.replay_id})
+
+    @app.get("/api/projects/{project_id}/events/refinement")
+    def get_refinement(project_id: str, request: Request, replay_id: str):
+        project = _require_project(request, project_id)
+        replay = _require_replay(request, project_id, replay_id)
+        return _refinement_view(request, project, replay)
+
+    @app.post("/api/projects/{project_id}/events/refinement/revert")
+    def revert_events(project_id: str, body: SegmentBody, request: Request):
+        project = _require_project(request, project_id)
+        replay = _require_replay(request, project_id, body.replay_id)
+        from cinematic_director.event_refine import revert_refinement
+
+        revert_refinement(Path(project["workspace_dir"]), replay["id"])
+        return _refinement_view(request, project, replay)
+
+    @app.get("/api/projects/{project_id}/timeline/resets")
+    def timeline_resets(project_id: str, request: Request, replay_id: str):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, replay_id)
+        return list_resets(request.app.state.db, project_id, replay_id)
+
+    @app.post("/api/projects/{project_id}/timeline/reset")
+    def timeline_reset(project_id: str, body: SegmentBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return reset_sections(request.app.state.db, project_id, body.replay_id)
+
+    @app.post("/api/projects/{project_id}/timeline/restore")
+    def timeline_restore(project_id: str, body: RestoreBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        return restore_sections(request.app.state.db, project_id, body.replay_id, body.version)
+
+    @app.post("/api/projects/{project_id}/analyze", status_code=202)
+    def analyze_project(project_id: str, body: AnalyzeBody, request: Request):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, body.replay_id)
+        payload: dict[str, Any] = {"replay_id": body.replay_id}
+        if body.video_id:
+            payload["video_id"] = body.video_id
+        if body.section_ids not in (None, "all"):
+            payload["section_ids"] = body.section_ids
+        return _enqueue(request, project_id, "qwen_analyze_frames", payload)
+
+    @app.get("/api/projects/{project_id}/analyses")
+    def list_analyses(project_id: str, request: Request, replay_id: str, section_id: str | None = None):
+        _require_project(request, project_id)
+        _require_replay(request, project_id, replay_id)
+        db = request.app.state.db
+        mapping = frame_set_dir_mapping(db, project_id, replay_id)
+        rows = db.scene_analysis_list(project_id, replay_id)
+        if section_id:
+            rows = [row for row in rows if row["section_id"] == section_id]
+        latest: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            latest[row["section_id"]] = row
+        return {
+            "analyses": [present_analysis(db, row, mapping) for row in latest.values()],
+            "proposals": [_public_proposal(item) for item in db.proposal_list(project_id, replay_id)],
+        }
+
+    @app.post("/api/boundary-proposals/{proposal_id}/accept")
+    def accept_boundary(proposal_id: str, request: Request):
+        return accept_proposal(request.app.state.db, proposal_id)
+
+    @app.post("/api/boundary-proposals/{proposal_id}/reject")
+    def reject_boundary(proposal_id: str, request: Request):
+        return _public_proposal(reject_proposal(request.app.state.db, proposal_id))
 
     @app.get("/api/projects/{project_id}/jobs")
     def list_jobs(project_id: str, request: Request):
@@ -264,6 +410,9 @@ def register_routes(app: FastAPI) -> None:
             payload.setdefault("video_id", new_id())
         elif body.type == "ffmpeg_extract_frames":
             sampling_settings(payload)
+        elif body.type == "qwen_analyze_frames":
+            if not isinstance(payload.get("replay_id"), str) or not payload.get("replay_id"):
+                raise UserFacingError("replay_id 가 필요합니다.")
         elif body.type not in JOBS:
             lookup_job(body.type)
         return _enqueue(request, project_id, body.type, payload)
@@ -393,6 +542,81 @@ def _require_project(request: Request, project_id: str) -> dict[str, Any]:
     if project is None:
         raise UserFacingError("프로젝트를 찾지 못했습니다.", status_code=404, code="not_found")
     return project
+
+
+def _refinement_view(request: Request, project: dict[str, Any], replay: dict[str, Any]) -> dict[str, Any]:
+    from cinematic_director.event_refine import list_versions, load_current, public_event
+
+    extraction = request.app.state.db.extraction_latest(project["id"], replay["id"])
+    sha = None if extraction is None else (extraction.get("summary") or {}).get("inputSha256")
+    workspace = Path(project["workspace_dir"])
+    current = load_current(workspace, replay["id"], sha)
+    raw = load_current(workspace, replay["id"], None)
+    stale = raw is not None and current is None and sha is not None and raw.get("extractionSha") not in {None, sha}
+    events = [public_event(item) for item in (current or {}).get("events") or []]
+    return {
+        "active": current is not None,
+        "stale": stale,
+        "version": None if current is None else current.get("version"),
+        "versions": list_versions(workspace, replay["id"]),
+        "notice": None if current is None else current.get("notice"),
+        "model": None if current is None else current.get("model"),
+        "droppedNoise": 0 if current is None else current.get("droppedNoise") or 0,
+        "events": events,
+    }
+
+
+def _segment_settings(db) -> dict[str, Any]:
+    from cinematic_director.segment_fuse import segment_settings_from_db
+
+    settings = segment_settings_from_db(db)
+    return {
+        "segment_event_weight": settings["event_weight"],
+        "segment_visual_weight": settings["visual_weight"],
+        "segment_min_ms": settings["min_ms"],
+        "segment_tolerance_ms": settings["tolerance_ms"],
+        "segment_use_ai": settings["use_ai"],
+    }
+
+
+def _save_segment_settings(db, body: SettingsBody) -> None:
+    if body.segment_event_weight is not None:
+        db.setting_set("segment_event_weight", str(_bounded(body.segment_event_weight, 0, 5)))
+    if body.segment_visual_weight is not None:
+        db.setting_set("segment_visual_weight", str(_bounded(body.segment_visual_weight, 0, 5)))
+    if body.segment_min_ms is not None:
+        db.setting_set("segment_min_ms", str(int(_bounded(body.segment_min_ms, 1000, 60000))))
+    if body.segment_tolerance_ms is not None:
+        db.setting_set("segment_tolerance_ms", str(int(_bounded(body.segment_tolerance_ms, 200, 10000))))
+    if body.segment_use_ai is not None:
+        db.setting_set("segment_use_ai", "1" if body.segment_use_ai else "0")
+
+
+def _bounded(value: float, low: float, high: float) -> float:
+    return min(high, max(low, float(value)))
+
+
+def _clean_model(value: str) -> str:
+    text = value.strip()
+    if not text or any(char.isspace() for char in text) or len(text) > 200:
+        raise UserFacingError("모델 이름을 확인해 주세요. 공백 없이 LM Studio에 보이는 id를 넣습니다.")
+    return text
+
+
+def _public_proposal(proposal: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": proposal["id"],
+        "projectId": proposal["project_id"],
+        "replayId": proposal["replay_id"],
+        "sectionId": proposal["section_id"],
+        "analysisId": proposal["analysis_id"],
+        "action": proposal["action"],
+        "payload": proposal["payload"],
+        "validation": proposal["validation"],
+        "status": proposal["status"],
+        "createdAt": proposal["created_at"],
+        "decidedAt": proposal["decided_at"],
+    }
 
 
 def _clean_name(name: str) -> str:

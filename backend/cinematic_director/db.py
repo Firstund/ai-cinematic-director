@@ -107,6 +107,12 @@ CREATE TABLE IF NOT EXISTS timeline_sections (
     end_ms INTEGER NOT NULL,
     label TEXT NOT NULL,
     lead_player_uuid TEXT,
+    kind TEXT,
+    source TEXT,
+    evidence_json TEXT,
+    confidence TEXT,
+    locked INTEGER NOT NULL DEFAULT 0,
+    lead_locked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -168,6 +174,39 @@ CREATE TABLE IF NOT EXISTS analysis_replays (
 CREATE INDEX IF NOT EXISTS idx_videos_project ON videos(project_id, imported_at);
 CREATE INDEX IF NOT EXISTS idx_analysis_project ON analysis_replays(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_frames_video ON frame_sets(project_id, video_id, created_at);
+
+CREATE TABLE IF NOT EXISTS scene_analyses (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    replay_id TEXT NOT NULL,
+    section_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    model TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    document_json TEXT NOT NULL,
+    error TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS boundary_proposals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    replay_id TEXT NOT NULL,
+    section_id TEXT NOT NULL,
+    analysis_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    validation_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_scene_section ON scene_analyses(section_id, version);
+CREATE INDEX IF NOT EXISTS idx_scene_project ON scene_analyses(project_id, replay_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_proposals_section ON boundary_proposals(section_id, created_at);
 """
 
 
@@ -194,6 +233,23 @@ class Database:
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
                 if "progress_detail" not in columns:
                     conn.execute("ALTER TABLE jobs ADD COLUMN progress_detail TEXT")
+                section_cols = {row[1] for row in conn.execute("PRAGMA table_info(timeline_sections)")}
+                for name, decl in (
+                    ("kind", "TEXT"),
+                    ("source", "TEXT"),
+                    ("evidence_json", "TEXT"),
+                    ("confidence", "TEXT"),
+                    ("locked", "INTEGER NOT NULL DEFAULT 0"),
+                    ("lead_locked", "INTEGER NOT NULL DEFAULT 0"),
+                ):
+                    if name not in section_cols:
+                        conn.execute(f"ALTER TABLE timeline_sections ADD COLUMN {name} {decl}")
+                conn.execute(
+                    "UPDATE timeline_sections SET source = 'default' WHERE source IS NULL AND label = '전체'"
+                )
+                conn.execute(
+                    "UPDATE timeline_sections SET source = 'user', locked = 1 WHERE source IS NULL"
+                )
             finally:
                 conn.close()
 
@@ -583,15 +639,38 @@ class Database:
         end_ms: int,
         label: str,
         lead_player_uuid: str | None,
+        kind: str | None = None,
+        source: str = "user",
+        evidence: dict[str, Any] | None = None,
+        confidence: str | None = None,
+        locked: int = 1,
+        lead_locked: int = 0,
     ) -> None:
         now = utcnow()
         self._write(
             """
             INSERT INTO timeline_sections(
-                id, project_id, replay_id, start_ms, end_ms, label, lead_player_uuid, created_at, updated_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, project_id, replay_id, start_ms, end_ms, label, lead_player_uuid,
+                kind, source, evidence_json, confidence, locked, lead_locked, created_at, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (section_id, project_id, replay_id, start_ms, end_ms, label, lead_player_uuid, now, now),
+            (
+                section_id,
+                project_id,
+                replay_id,
+                start_ms,
+                end_ms,
+                label,
+                lead_player_uuid,
+                kind,
+                source,
+                json.dumps(evidence, ensure_ascii=False) if evidence is not None else None,
+                confidence,
+                1 if locked else 0,
+                1 if lead_locked else 0,
+                now,
+                now,
+            ),
         )
 
     def section_list(self, project_id: str, replay_id: str) -> list[dict[str, Any]]:
@@ -616,14 +695,47 @@ class Database:
         end_ms: int,
         label: str,
         lead_player_uuid: str | None,
+        *,
+        kind: str | None = None,
+        source: str | None = None,
+        evidence: dict[str, Any] | None = None,
+        confidence: str | None = None,
+        locked: int | None = None,
+        lead_locked: int | None = None,
+        keep_kind: bool = True,
+        keep_evidence: bool = True,
     ) -> None:
+        current = self.section_get(section_id)
+        if current is None:
+            return
+        next_kind = current["kind"] if keep_kind and kind is None else kind
+        next_source = current["source"] if source is None else source
+        next_evidence = current["evidence"] if keep_evidence and evidence is None else evidence
+        next_confidence = current["confidence"] if confidence is None else confidence
+        next_locked = current["locked"] if locked is None else bool(locked)
+        next_lead_locked = current["lead_locked"] if lead_locked is None else bool(lead_locked)
         self._write(
             """
             UPDATE timeline_sections
-            SET start_ms = ?, end_ms = ?, label = ?, lead_player_uuid = ?, updated_at = ?
+            SET start_ms = ?, end_ms = ?, label = ?, lead_player_uuid = ?,
+                kind = ?, source = ?, evidence_json = ?, confidence = ?,
+                locked = ?, lead_locked = ?, updated_at = ?
             WHERE id = ?
             """,
-            (start_ms, end_ms, label, lead_player_uuid, utcnow(), section_id),
+            (
+                start_ms,
+                end_ms,
+                label,
+                lead_player_uuid,
+                next_kind,
+                next_source,
+                json.dumps(next_evidence, ensure_ascii=False) if next_evidence is not None else None,
+                next_confidence,
+                1 if next_locked else 0,
+                1 if next_lead_locked else 0,
+                utcnow(),
+                section_id,
+            ),
         )
 
     def section_delete(self, section_id: str) -> bool:
@@ -812,6 +924,162 @@ class Database:
             "created_at": row["created_at"],
         }
 
+    def scene_analysis_insert(self, record: dict[str, Any]) -> None:
+        self._write(
+            """
+            INSERT INTO scene_analyses(
+                id, project_id, replay_id, section_id, version, status, model,
+                prompt_version, input_hash, document_json, error, created_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["project_id"],
+                record["replay_id"],
+                record["section_id"],
+                int(record["version"]),
+                record["status"],
+                record["model"],
+                record["prompt_version"],
+                record["input_hash"],
+                json.dumps(record["document"], ensure_ascii=False),
+                record.get("error"),
+                record.get("created_at") or utcnow(),
+            ),
+        )
+
+    def scene_analysis_next_version(self, section_id: str) -> int:
+        rows = self._read(
+            "SELECT COALESCE(MAX(version), 0) AS version FROM scene_analyses WHERE section_id = ?",
+            (section_id,),
+        )
+        return int(rows[0]["version"]) + 1
+
+    def scene_analysis_cached(self, section_id: str, input_hash: str) -> dict[str, Any] | None:
+        rows = self._read(
+            """
+            SELECT * FROM scene_analyses
+            WHERE section_id = ? AND input_hash = ? AND status = 'ok'
+            ORDER BY version DESC LIMIT 1
+            """,
+            (section_id, input_hash),
+        )
+        return _scene_analysis(rows[0]) if rows else None
+
+    def scene_analysis_latest(self, section_id: str) -> dict[str, Any] | None:
+        rows = self._read(
+            """
+            SELECT * FROM scene_analyses
+            WHERE section_id = ?
+            ORDER BY version DESC LIMIT 1
+            """,
+            (section_id,),
+        )
+        return _scene_analysis(rows[0]) if rows else None
+
+    def scene_analysis_list(self, project_id: str, replay_id: str) -> list[dict[str, Any]]:
+        rows = self._read(
+            """
+            SELECT * FROM scene_analyses
+            WHERE project_id = ? AND replay_id = ?
+            ORDER BY created_at, version
+            """,
+            (project_id, replay_id),
+        )
+        return [_scene_analysis(row) for row in rows]
+
+    def scene_analysis_get(self, analysis_id: str) -> dict[str, Any] | None:
+        rows = self._read("SELECT * FROM scene_analyses WHERE id = ?", (analysis_id,))
+        return _scene_analysis(rows[0]) if rows else None
+
+    def proposal_insert(self, record: dict[str, Any]) -> None:
+        self._write(
+            """
+            INSERT INTO boundary_proposals(
+                id, project_id, replay_id, section_id, analysis_id, action,
+                payload_json, validation_json, status, created_at, decided_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["project_id"],
+                record["replay_id"],
+                record["section_id"],
+                record["analysis_id"],
+                record["action"],
+                json.dumps(record["payload"], ensure_ascii=False),
+                json.dumps(record["validation"], ensure_ascii=False),
+                record["status"],
+                record.get("created_at") or utcnow(),
+                record.get("decided_at"),
+            ),
+        )
+
+    def proposal_list(self, project_id: str, replay_id: str | None = None) -> list[dict[str, Any]]:
+        if replay_id:
+            rows = self._read(
+                """
+                SELECT * FROM boundary_proposals
+                WHERE project_id = ? AND replay_id = ?
+                ORDER BY created_at
+                """,
+                (project_id, replay_id),
+            )
+        else:
+            rows = self._read(
+                "SELECT * FROM boundary_proposals WHERE project_id = ? ORDER BY created_at",
+                (project_id,),
+            )
+        return [_proposal(row) for row in rows]
+
+    def proposal_get(self, proposal_id: str) -> dict[str, Any] | None:
+        rows = self._read("SELECT * FROM boundary_proposals WHERE id = ?", (proposal_id,))
+        return _proposal(rows[0]) if rows else None
+
+    def proposal_set_status(self, proposal_id: str, status: str) -> None:
+        self._write(
+            "UPDATE boundary_proposals SET status = ?, decided_at = ? WHERE id = ?",
+            (status, utcnow(), proposal_id),
+        )
+
+    def section_delete_replay(self, project_id: str, replay_id: str) -> int:
+        return self._write(
+            "DELETE FROM timeline_sections WHERE project_id = ? AND replay_id = ?",
+            (project_id, replay_id),
+        )
+
+    def scene_analysis_delete_replay(self, project_id: str, replay_id: str) -> int:
+        return self._write(
+            "DELETE FROM scene_analyses WHERE project_id = ? AND replay_id = ?",
+            (project_id, replay_id),
+        )
+
+    def proposal_delete_replay(self, project_id: str, replay_id: str) -> int:
+        return self._write(
+            "DELETE FROM boundary_proposals WHERE project_id = ? AND replay_id = ?",
+            (project_id, replay_id),
+        )
+
+    def proposal_supersede_pending(self, section_id: str, except_id: str | None = None) -> None:
+        if except_id:
+            self._write(
+                """
+                UPDATE boundary_proposals
+                SET status = 'superseded', decided_at = ?
+                WHERE section_id = ? AND status = 'pending' AND id != ?
+                """,
+                (utcnow(), section_id, except_id),
+            )
+        else:
+            self._write(
+                """
+                UPDATE boundary_proposals
+                SET status = 'superseded', decided_at = ?
+                WHERE section_id = ? AND status = 'pending'
+                """,
+                (utcnow(), section_id),
+            )
+
     def logs(self, job_id: str, limit: int = 200) -> list[dict[str, Any]]:
         rows = self._read(
             """
@@ -849,6 +1117,10 @@ def _job(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def _section(row: sqlite3.Row) -> dict[str, Any]:
+    keys = set(row.keys())
+    evidence = None
+    if "evidence_json" in keys and row["evidence_json"]:
+        evidence = json.loads(row["evidence_json"])
     return {
         "id": row["id"],
         "project_id": row["project_id"],
@@ -857,8 +1129,47 @@ def _section(row: sqlite3.Row) -> dict[str, Any]:
         "end_ms": row["end_ms"],
         "label": row["label"],
         "lead_player_uuid": row["lead_player_uuid"],
+        "kind": row["kind"] if "kind" in keys else None,
+        "source": row["source"] if "source" in keys else None,
+        "evidence": evidence,
+        "confidence": row["confidence"] if "confidence" in keys else None,
+        "locked": bool(row["locked"]) if "locked" in keys and row["locked"] is not None else False,
+        "lead_locked": bool(row["lead_locked"]) if "lead_locked" in keys and row["lead_locked"] is not None else False,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+    }
+
+
+def _scene_analysis(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "project_id": row["project_id"],
+        "replay_id": row["replay_id"],
+        "section_id": row["section_id"],
+        "version": row["version"],
+        "status": row["status"],
+        "model": row["model"],
+        "prompt_version": row["prompt_version"],
+        "input_hash": row["input_hash"],
+        "document": json.loads(row["document_json"]),
+        "error": row["error"],
+        "created_at": row["created_at"],
+    }
+
+
+def _proposal(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "project_id": row["project_id"],
+        "replay_id": row["replay_id"],
+        "section_id": row["section_id"],
+        "analysis_id": row["analysis_id"],
+        "action": row["action"],
+        "payload": json.loads(row["payload_json"]),
+        "validation": json.loads(row["validation_json"]),
+        "status": row["status"],
+        "created_at": row["created_at"],
+        "decided_at": row["decided_at"],
     }
 
 
